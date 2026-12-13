@@ -138,6 +138,11 @@ fn safe_note(note: &str) -> String {
             '&' | '|' | '<' | '>' | '^' | '%' | '`' | '$' | '\\' | '!' => ' ',
             c => c,
         })
+        .collect::<String>()
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .chars()
         .take(500)
         .collect()
 }
@@ -259,7 +264,7 @@ mod tests {
     fn notes_are_shell_safe() {
         assert_eq!(
             safe_note("don't; rm -rf $HOME & \"x\""),
-            "don’t, rm -rf  HOME  ”x”"
+            "don’t, rm -rf HOME ”x”"
         );
     }
 }
