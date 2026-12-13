@@ -6,6 +6,8 @@ use std::fs::File;
 use std::io::{self, BufRead, BufReader};
 use std::path::Path;
 
+use crate::usage::{self, Usage};
+
 /// Session metadata extracted from one file. Cached on disk by file size + mtime.
 #[derive(Serialize, Deserialize, Clone, Default, Debug)]
 #[serde(rename_all = "camelCase")]
@@ -34,7 +36,7 @@ pub struct Meta {
 }
 
 /// Bump when Meta gains fields, so cached entries are re-read.
-pub const META_VERSION: u32 = 3;
+pub const META_VERSION: u32 = 4;
 
 /// One transcript entry as the UI shows it.
 #[derive(Serialize, Clone, Debug)]
@@ -152,7 +154,7 @@ fn truthy(v: &Value, k: &str) -> bool {
     v.get(k).and_then(Value::as_bool).unwrap_or(false)
 }
 
-pub fn index_claude(path: &Path) -> io::Result<Meta> {
+pub fn index_claude(path: &Path) -> io::Result<(Meta, Usage)> {
     let mut m = Meta {
         id: path
             .file_stem()
@@ -163,6 +165,7 @@ pub fn index_claude(path: &Path) -> io::Result<Meta> {
     };
     let (mut ai_title, mut summary) = (None, None);
     let (mut users, mut assistants) = (0u32, 0u32);
+    let mut acc = usage::Acc::default();
     for_each_line(path, |line| {
         if claude_skip(line) {
             return;
@@ -170,6 +173,9 @@ pub fn index_claude(path: &Path) -> io::Result<Meta> {
         let Ok(d) = serde_json::from_str::<Value>(line) else {
             return;
         };
+        if str_of(&d, "type") == Some("assistant") {
+            acc.claude_line(&d);
+        }
         match str_of(&d, "type") {
             Some("custom-title") => {
                 return m.custom_title = str_of(&d, "customTitle").map(String::from)
@@ -228,7 +234,24 @@ pub fn index_claude(path: &Path) -> io::Result<Meta> {
         .unwrap_or_else(|| "(empty session)".into());
     m.user_msgs = users;
     m.messages = users + assistants;
-    Ok(m)
+    // Sub-agents (Task tool) write their own files next to the session; their tokens count too.
+    let sub = path.with_extension("").join("subagents");
+    if let Ok(rd) = std::fs::read_dir(&sub) {
+        for e in rd.flatten() {
+            if e.path().extension().is_some_and(|x| x == "jsonl") {
+                let _ = for_each_line(&e.path(), |line| {
+                    if line.contains(r#""usage""#) || line.contains(r#""rate_limit""#) {
+                        if let Ok(d) = serde_json::from_str::<Value>(line) {
+                            if str_of(&d, "type") == Some("assistant") {
+                                acc.claude_line(&d);
+                            }
+                        }
+                    }
+                });
+            }
+        }
+    }
+    Ok((m, acc.finish()))
 }
 
 pub fn claude_transcript(path: &Path) -> io::Result<Vec<Msg>> {
@@ -399,7 +422,7 @@ pub fn is_uuid(s: &str) -> bool {
         })
 }
 
-pub fn index_codex(path: &Path) -> io::Result<Meta> {
+pub fn index_codex(path: &Path) -> io::Result<(Meta, Usage)> {
     let mut m = Meta {
         id: codex_id_from_name(path).unwrap_or_default(),
         tool: "codex".into(),
@@ -409,7 +432,14 @@ pub fn index_codex(path: &Path) -> io::Result<Meta> {
         ..Default::default()
     };
     let (mut users, mut assistants) = (0u32, 0u32);
+    let mut acc = usage::Acc::default();
     for_each_line(path, |line| {
+        if head_has(line, &[r#""payload":{"type":"token_count""#]) {
+            if let Ok(d) = serde_json::from_str::<Value>(line) {
+                acc.codex_token_count(&d);
+            }
+            return;
+        }
         if head_has(line, CODEX_SKIP) {
             return;
         }
@@ -478,7 +508,7 @@ pub fn index_codex(path: &Path) -> io::Result<Meta> {
     })?;
     m.user_msgs = users;
     m.messages = users + assistants;
-    Ok(m)
+    Ok((m, acc.finish()))
 }
 
 pub fn codex_transcript(path: &Path) -> io::Result<Vec<Msg>> {

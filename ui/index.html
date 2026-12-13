@@ -105,6 +105,39 @@
 
   dialog { background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: 10px; padding: 0; width: min(760px, 94vw); }
   dialog::backdrop { background: #0009; }
+  /* usage */
+  .limits { display: flex; gap: 12px; align-items: center; background: none; border: 0; padding: 2px 4px; font-size: 12px; color: var(--muted); }
+  .limits:hover { color: var(--text); }
+  .lim { display: inline-flex; gap: 6px; align-items: center; white-space: nowrap; }
+  .meter { display: inline-block; width: 44px; height: 6px; border-radius: 3px; background: var(--raised); overflow: hidden; vertical-align: middle; }
+  .meter > i { display: block; height: 100%; background: var(--muted); }
+  .meter.claude > i { background: var(--claude); } .meter.codex > i { background: var(--codex); }
+  .meter.warn > i { background: #e0b45f; } .meter.full > i { background: var(--danger); }
+  #usageDlg { width: min(1000px, 96vw); }
+  #usageDlg .db { max-height: 78vh; }
+  .ucards { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-bottom: 16px; }
+  .ucard { background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 12px 14px; }
+  .ucard h3 { margin: 0 0 8px; font-size: 13px; display: flex; justify-content: space-between; align-items: baseline; }
+  .ucard h3 small { color: var(--muted); font-weight: 400; }
+  .urow { margin: 10px 0 2px; }
+  .urow .lbl { display: flex; justify-content: space-between; font-size: 12.5px; }
+  .urow .lbl span:last-child { color: var(--muted); }
+  .urow .meter { width: 100%; height: 8px; margin-top: 4px; }
+  .unote { color: var(--faint); font-size: 12px; margin: 6px 0 0; }
+  .usec { margin: 18px 0 8px; display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+  .usec h3 { margin: 0; font-size: 13px; }
+  .utable { width: 100%; border-collapse: collapse; font-size: 13px; }
+  .utable td, .utable th { padding: 5px 6px; border-bottom: 1px solid var(--line); text-align: left; vertical-align: middle; }
+  .utable th { color: var(--muted); font-weight: 400; font-size: 12px; }
+  .utable td.num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .utable .split { display: flex; height: 8px; width: 100%; min-width: 80px; border-radius: 3px; overflow: hidden; background: var(--raised); }
+  .utable .split i { display: block; height: 100%; }
+  .utable button.link { background: none; border: 0; padding: 0; text-align: left; color: var(--text); cursor: pointer; }
+  .utable button.link:hover { text-decoration: underline; }
+  .ugrid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+  .chart { width: 100%; height: 120px; display: block; }
+  .legend { display: flex; gap: 12px; font-size: 12px; color: var(--muted); }
+  .legend i { display: inline-block; width: 9px; height: 9px; border-radius: 2px; margin-right: 4px; vertical-align: -1px; }
   dialog .dh { display: flex; justify-content: space-between; align-items: center; padding: 12px 16px; border-bottom: 1px solid var(--line); }
   dialog .df { display: flex; justify-content: flex-end; gap: 8px; padding: 12px 16px; border-top: 1px solid var(--line); }
   dialog .df button.danger { background: #3a1d1d; border-color: #6b2f2c; }
@@ -119,8 +152,10 @@
 <header>
   <h1>Session Manager</h1>
   <div class="stats" id="stats"></div>
+  <button type="button" class="limits" id="limits" title="Plan limits and token usage" hidden></button>
   <div class="spacer"></div>
   <span id="indexing" aria-live="polite"></span>
+  <button id="usageBtn">Usage</button>
   <button id="trashBtn">Trash</button>
   <button id="reindex">Rescan</button>
 </header>
@@ -151,6 +186,10 @@
   <section id="detail" aria-label="Session detail"><div class="placeholder">Select a session to read its transcript, resume it, or rename it.<br><br><span class="mono">j / k</span> to move, <span class="mono">Enter</span> to open</div></section>
 </main>
 
+<dialog id="usageDlg" aria-labelledby="usageTitle">
+  <div class="dh"><b id="usageTitle">Usage</b><button id="closeUsage">Close</button></div>
+  <div class="db" id="usageBody"></div>
+</dialog>
 <dialog id="trashDlg">
   <div class="dh"><b>Trash</b><span><button class="danger" id="purgeAll">Empty trash</button> <button id="closeTrash">Close</button></span></div>
   <div class="db" id="trashBody"></div>
@@ -199,6 +238,150 @@ const dayLabel = ms => {
   return diff <= 0 ? 'Today' : diff === 1 ? 'Yesterday' : diff < 7 ? 'This week' : diff < 31 ? 'This month' : d.toLocaleDateString(undefined, { month: 'long', year: 'numeric' });
 };
 
+// ---------- usage and limits ----------
+const fmtTok = n => n >= 1e9 ? (n / 1e9).toFixed(1) + 'B' : n >= 1e6 ? (n / 1e6).toFixed(1) + 'M' : n >= 1e3 ? Math.round(n / 1e3) + 'k' : String(n);
+const weightOf = t => t.input + t.output + t.cacheWrite;
+function clock(sec) {
+  const d = new Date(sec * 1000), now = new Date();
+  const t = d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  if (d.toDateString() === now.toDateString()) return t;
+  if (Math.abs(d - now) < 6 * 864e5) return d.toLocaleDateString([], { weekday: 'short' }) + ' ' + t;
+  return d.toLocaleDateString([], { day: 'numeric', month: 'short' }) + ' ' + t;
+}
+function untilText(sec) {
+  const m = Math.max(0, Math.round((sec * 1000 - Date.now()) / 60000));
+  return m < 60 ? `${m} min` : m < 1440 ? `${Math.floor(m / 60)} h ${m % 60} min` : `${Math.round(m / 1440)} d`;
+}
+const meter = (pct, cls) => `<span class="meter ${cls} ${pct >= 90 ? 'full' : pct >= 75 ? 'warn' : ''}" role="img" aria-label="${Math.round(pct)}%"><i style="width:${Math.min(100, Math.max(0, pct))}%"></i></span>`;
+
+/** A Codex window as it stands now: a window whose reset time has passed starts again from 0. */
+function codexWindow(w, now) {
+  if (!w) return null;
+  const reset = w.resetsAt && w.resetsAt <= now;
+  return { pct: reset ? 0 : w.usedPercent, resetsAt: w.resetsAt, wasReset: reset, minutes: w.windowMinutes };
+}
+const windowName = m => m === 300 ? '5-hour' : m === 10080 ? 'Weekly' : m >= 1440 ? `${Math.round(m / 1440)}-day` : `${Math.round(m / 60)}-hour`;
+
+/** Typical Claude usage at the moment a limit was hit: the median over recent hits. */
+function claudeTypicalLimit(u) {
+  const v = u.claudeHits.map(h => weightOf(h.windowTokens)).filter(x => x > 0).sort((a, b) => a - b);
+  return v.length ? v[Math.floor(v.length / 2)] : 0;
+}
+
+async function loadUsage() {
+  try { state.usage = await call('usage'); } catch { return; }
+  renderLimits();
+  if ($('#usageDlg').open) renderUsage();
+}
+
+function renderLimits() {
+  const u = state.usage, el = $('#limits');
+  if (!u) return;
+  const now = Math.floor(Date.now() / 1000), parts = [];
+  const cl = u.claudeWindow && u.claudeWindow.resetsAt > now ? u.claudeWindow : null;
+  if (cl) {
+    const typical = claudeTypicalLimit(u), used = weightOf(cl.tokens);
+    parts.push(`<span class="lim" title="Claude 5-hour window: ${fmtTok(used)} tokens, resets ~${clock(cl.resetsAt)}"><span>Claude</span>${typical ? meter(100 * used / typical, 'claude') : ''}<span>${fmtTok(used)}</span></span>`);
+  }
+  const c = u.codexLimits;
+  if (c) {
+    for (const w of [codexWindow(c.primary, now), codexWindow(c.secondary, now)].filter(Boolean)) {
+      parts.push(`<span class="lim" title="Codex ${windowName(w.minutes).toLowerCase()} limit: ${Math.round(w.pct)}%${w.wasReset ? ' (reset ' + clock(w.resetsAt) + ')' : ', resets ' + clock(w.resetsAt)}"><span>Codex ${w.minutes === 300 ? '5h' : w.minutes === 10080 ? 'wk' : windowName(w.minutes)}</span>${meter(w.pct, 'codex')}<span>${Math.round(w.pct)}%</span></span>`);
+    }
+  }
+  el.innerHTML = parts.join('');
+  el.hidden = !parts.length;
+}
+
+function limitRow(label, pct, right, cls) {
+  return `<div class="urow"><div class="lbl"><span>${label}</span><span>${right}</span></div>${meter(pct, cls)}</div>`;
+}
+
+function renderUsage() {
+  const u = state.usage, body = $('#usageBody');
+  if (!u) { body.innerHTML = '<p class="unote">Reading usage…</p>'; return; }
+  const now = Math.floor(Date.now() / 1000);
+
+  // Claude card
+  const cl = u.claudeWindow && u.claudeWindow.resetsAt > now ? u.claudeWindow : null;
+  const typical = claudeTypicalLimit(u);
+  let claude = `<div class="ucard"><h3><span style="color:var(--claude)">Claude Code</span><small>estimated from this PC</small></h3>`;
+  if (cl) {
+    const used = weightOf(cl.tokens);
+    claude += typical
+      ? limitRow('5-hour window', 100 * used / typical, `${fmtTok(used)} of ~${fmtTok(typical)} · resets ~${clock(cl.resetsAt)} (in ${untilText(cl.resetsAt)})`, 'claude')
+      : `<div class="urow"><div class="lbl"><span>5-hour window</span><span>${fmtTok(used)} tokens · resets ~${clock(cl.resetsAt)} (in ${untilText(cl.resetsAt)})</span></div></div>`;
+    claude += `<p class="unote">Window started ${clock(cl.start)}. ${typical ? `“~${fmtTok(typical)}” is how much you’d typically used when you hit a limit before.` : 'No limit hits recorded yet, so there’s nothing to compare against.'}</p>`;
+  } else {
+    claude += `<p class="unote">No Claude activity in the last 5 hours, so no window is open.</p>`;
+  }
+  claude += `<div class="urow"><div class="lbl"><span>Last 7 days</span><span>${fmtTok(weightOf(u.week.claude))} tokens</span></div></div>`;
+  claude += `<p class="unote">Claude Code doesn’t write its limit percentages to disk; run <span class="mono">/usage</span> in Claude Code for the official numbers.</p></div>`;
+
+  // Codex card
+  const c = u.codexLimits;
+  let codex = `<div class="ucard"><h3><span style="color:var(--codex)">Codex</span><small>${c?.plan ? esc(c.plan) + ' plan · ' : ''}${c ? 'as of ' + clock(c.ts) : ''}</small></h3>`;
+  if (c) {
+    for (const w of [codexWindow(c.primary, now), codexWindow(c.secondary, now)].filter(Boolean)) {
+      const right = w.wasReset ? `reset ${clock(w.resetsAt)}` : `${Math.round(w.pct)}% · resets ${clock(w.resetsAt)} (in ${untilText(w.resetsAt)})`;
+      codex += limitRow(windowName(w.minutes) + ' limit', w.pct, right, 'codex');
+    }
+    if (c.reached) codex += `<p class="unote" style="color:var(--danger)">Limit reached: ${esc(c.reached)}</p>`;
+    codex += `<p class="unote">From OpenAI’s servers, recorded by your last Codex session. Usage on other devices counts too.</p>`;
+  } else codex += `<p class="unote">No limit information yet. Codex records it while you use it.</p>`;
+  codex += `<div class="urow"><div class="lbl"><span>Last 7 days</span><span>${fmtTok(weightOf(u.week.codex))} tokens</span></div></div></div>`;
+
+  // Where it went
+  const per = state.usagePeriod || 'week', P = per === 'week' ? u.week : u.fiveHours;
+  const total = weightOf(P.claude) + weightOf(P.codex);
+  const projRows = P.projects.slice(0, 15).map(p => {
+    const a = weightOf(p.claude), b = weightOf(p.codex), ag = weightOf(p.agent), t = a + b;
+    return `<tr><td><button class="link" data-proj="${esc(p.key)}" title="${esc(p.path)}">${esc(p.name)}</button></td>
+      <td style="width:38%"><span class="split"><i style="width:${100 * a / total}%;background:var(--claude)"></i><i style="width:${100 * b / total}%;background:var(--codex)"></i></span></td>
+      <td class="num">${fmtTok(t)}</td><td class="num">${total ? Math.round(100 * t / total) : 0}%</td>
+      <td class="num" style="color:var(--muted)">${ag ? Math.round(100 * ag / t) + '% agent' : ''}</td></tr>`;
+  }).join('');
+  const sessRows = P.sessions.slice(0, 10).map(x => `<tr><td><button class="link" data-sess="${esc(x.key)}">${esc(x.title)}</button>
+      <div style="color:var(--faint);font-size:12px">${esc(x.project)}${x.agent ? ' · agent' : ''}</div></td>
+      <td class="num"><span class="tag ${x.tool}">${x.tool === 'claude' ? 'Claude' : 'Codex'}</span></td><td class="num">${fmtTok(weightOf(x.tokens))}</td></tr>`).join('');
+
+  // Daily chart, last 28 days in local time
+  const days = new Map(), today = new Date(); today.setHours(0, 0, 0, 0);
+  for (let i = 27; i >= 0; i--) { const d = new Date(today); d.setDate(d.getDate() - i); days.set(d.toDateString(), { d, a: 0, b: 0 }); }
+  for (const [h, a, b] of u.hourly) { const e = days.get(new Date(h * 1000).toDateString()); if (e) { e.a += a; e.b += b; } }
+  const dv = [...days.values()], max = Math.max(1, ...dv.map(e => e.a + e.b)), W = 28 * 20;
+  const hitDays = new Set(u.claudeHits.map(h => new Date(h.ts * 1000).toDateString()));
+  const bars = dv.map((e, i) => {
+    const ha = 100 * e.a / max, hb = 100 * e.b / max, x = i * 20 + 3;
+    return `<g><title>${e.d.toLocaleDateString([], { weekday: 'short', day: 'numeric', month: 'short' })}: Claude ${fmtTok(e.a)}, Codex ${fmtTok(e.b)}${hitDays.has(e.d.toDateString()) ? ' · Claude limit hit' : ''}</title>
+      <rect x="${x}" y="${110 - ha}" width="14" height="${ha}" fill="var(--claude)"/><rect x="${x}" y="${110 - ha - hb}" width="14" height="${hb}" fill="var(--codex)"/>
+      ${hitDays.has(e.d.toDateString()) ? `<circle cx="${x + 7}" cy="116" r="2.5" fill="var(--danger)"/>` : ''}</g>`;
+  }).join('');
+  const hits = u.claudeHits.slice(-6).reverse().map(h => `<tr><td>${clock(h.ts)}</td><td class="num">${fmtTok(weightOf(h.windowTokens))}</td><td style="color:var(--muted)">${esc(h.text.replace(/\?from=\S*/g, ''))}</td></tr>`).join('');
+
+  body.innerHTML = `<div class="ucards">${claude}${codex}</div>
+    <div class="usec"><h3>Where it went</h3>
+      <div class="seg" id="usagePeriod" role="group" aria-label="Period"><button data-v="5h" aria-pressed="${per === '5h'}">Last 5 hours</button><button data-v="week" aria-pressed="${per === 'week'}">Last 7 days</button></div></div>
+    ${total ? `<div class="ugrid"><table class="utable"><tr><th>Project</th><th><span class="legend"><span><i style="background:var(--claude)"></i>Claude</span><span><i style="background:var(--codex)"></i>Codex</span></span></th><th class="num">Tokens</th><th class="num">Share</th><th></th></tr>${projRows}</table>
+      <table class="utable"><tr><th>Top sessions</th><th></th><th class="num">Tokens</th></tr>${sessRows}</table></div>` : '<p class="unote">No usage in this period.</p>'}
+    <div class="usec"><h3>Last 28 days</h3><span class="legend"><span><i style="background:var(--claude)"></i>Claude</span><span><i style="background:var(--codex)"></i>Codex</span><span><i style="background:var(--danger);border-radius:50%"></i>Claude limit hit</span></span></div>
+    <svg class="chart" viewBox="0 0 ${W} 120" preserveAspectRatio="none" role="img" aria-label="Tokens per day, last 28 days">${bars}</svg>
+    ${hits ? `<div class="usec"><h3>Recent Claude limit hits</h3></div><table class="utable"><tr><th>When</th><th class="num">Used in the 5 h before</th><th>Message</th></tr>${hits}</table>` : ''}
+    <p class="unote" style="margin-top:14px">Tokens = input + output + cache writes. Cache reads are left out: they're cheap and would swamp everything else. Only sessions on this PC are counted.</p>`;
+}
+
+$('#usageBtn').onclick = $('#limits').onclick = () => { renderUsage(); $('#usageDlg').showModal(); loadUsage(); };
+$('#closeUsage').onclick = () => $('#usageDlg').close();
+$('#usageBody').addEventListener('click', e => {
+  const seg = e.target.closest('#usagePeriod button');
+  if (seg) { state.usagePeriod = seg.dataset.v; renderUsage(); return; }
+  const pj = e.target.closest('[data-proj]');
+  if (pj) { $('#fProject').value = pj.dataset.proj; $('#usageDlg').close(); renderList(); return; }
+  const ss = e.target.closest('[data-sess]');
+  if (ss) { $('#usageDlg').close(); openSession(ss.dataset.sess); }
+});
+setInterval(loadUsage, 60000);
+
 async function load(force) {
   if (force) { $('#indexing').textContent = 'Rescanning…'; await call('reindex'); }
   const j = await call('list_sessions');
@@ -208,6 +391,7 @@ async function load(force) {
   const ix = j.index;
   $('#indexing').textContent = ix.running ? `Indexing ${ix.done}/${ix.total}…` : ix.lastRun ? `Scanned ${ago(ix.lastRun)}` : '';
   if (ix.running) setTimeout(load, 1500);
+  else loadUsage();
   renderStats(); renderProjects(); renderList();
 }
 

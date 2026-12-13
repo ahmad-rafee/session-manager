@@ -28,6 +28,7 @@ src-tauri/src/main.rs      window, tray, and the commands the UI calls
 src-tauri/src/sources.rs   finds .claude / .codex folders on Windows and in WSL distros
 src-tauri/src/parse.rs     reads Claude and Codex JSONL (and .jsonl.zst) into Meta and Msg
 src-tauri/src/projects.rs  finds the project (git root) for each session folder
+src-tauri/src/usage.rs     token usage in 5-minute buckets, Codex limits, Claude window estimate
 src-tauri/src/store.rs     index, caches, full-text search, live status
 src-tauri/src/actions.rs   resume, rename, trash
 ui/index.html              the whole interface: plain HTML, CSS and JS, with no build step

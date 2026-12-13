@@ -20,6 +20,10 @@ Session Manager is a small Rust ([Tauri 2](https://tauri.app)) app. It reads the
   - Worktrees, subfolders, and `/mnt/c/…` paths that point at Windows folders join their repo.
   - You can also group by day, or turn grouping off.
 - **Agent tasks folded away:** sessions started by a program rather than by you collapse into one row per project. These include `codex exec` runs, Codex sub-agents and Claude SDK runs.
+- **Plan limits and usage:** made for subscription plans.
+  - **Codex:** shows your 5-hour and weekly limit percentages with their reset times. These are the server's own numbers, which Codex writes to its session files.
+  - **Claude Code:** doesn't write its limits to disk. The app estimates your current 5-hour window from your token usage and compares it with how much you'd used when you last hit a limit.
+  - **Breakdown:** shows which projects and sessions used your tokens, how much went to agent tasks, and a 28-day chart.
 - **Live status:** running Claude sessions show as busy or idle.
 - **Resume in one click:** opens Windows Terminal in the session's folder, in the right distro, and runs `claude --resume <id>` or `codex resume <id>`.
 - **Rename:** each title is written where its CLI reads titles, so `claude` and `codex` show the new name too.

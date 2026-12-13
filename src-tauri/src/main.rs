@@ -7,6 +7,7 @@ mod parse;
 mod projects;
 mod sources;
 mod store;
+mod usage;
 
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -60,6 +61,14 @@ async fn list_sessions(store: St<'_>) -> Result<Value, String> {
 #[tauri::command]
 async fn reindex(store: St<'_>) -> Result<(), String> {
     blocking(&store, |st| st.build_index()).await
+}
+
+#[tauri::command]
+async fn usage(store: St<'_>) -> Result<Value, String> {
+    blocking(&store, |st| {
+        serde_json::to_value(st.usage_summary()).unwrap_or_default()
+    })
+    .await
 }
 
 #[tauri::command]
@@ -228,6 +237,7 @@ fn main() {
             list_sessions,
             reindex,
             search,
+            usage,
             transcript,
             launch,
             rename,

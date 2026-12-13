@@ -2,6 +2,7 @@
 
 use crate::parse::{self, Meta};
 use crate::projects::{self, Project};
+use crate::usage::{self, Usage};
 
 /// (distro, cwd): one folder as a session saw it.
 type FolderKey = (Option<String>, Option<String>);
@@ -29,6 +30,8 @@ pub struct Session {
     pub size: u64,
     pub mtime: f64,
     pub project: Project,
+    #[serde(skip)]
+    pub usage: Usage,
     #[serde(skip)]
     pub file: PathBuf,
 }
@@ -73,6 +76,8 @@ struct CachedMeta {
     meta: Meta,
     #[serde(default)]
     v: u32,
+    #[serde(default)]
+    usage: Usage,
 }
 
 #[derive(Serialize, Deserialize, Default)]
@@ -320,8 +325,10 @@ impl Store {
                         .as_millis() as f64;
                     let sig = format!("{size}:{mtime}");
                     let key = f.to_string_lossy().into_owned();
-                    let meta = match old.get(&key) {
-                        Some(c) if c.sig == sig && c.v == parse::META_VERSION => c.meta.clone(),
+                    let (meta, usage) = match old.get(&key) {
+                        Some(c) if c.sig == sig && c.v == parse::META_VERSION => {
+                            (c.meta.clone(), c.usage.clone())
+                        }
                         _ if src.tool == "claude" => parse::index_claude(f).ok()?,
                         _ => parse::index_codex(f).ok()?,
                     };
@@ -338,6 +345,7 @@ impl Store {
                         size,
                         mtime,
                         project: Project::default(),
+                        usage: usage.clone(),
                         file: f.clone(),
                     };
                     Some((
@@ -346,6 +354,7 @@ impl Store {
                             sig,
                             meta,
                             v: parse::META_VERSION,
+                            usage,
                         },
                         session,
                     ))
@@ -628,6 +637,27 @@ impl Store {
         }
         *cache = Some((Instant::now(), map.clone()));
         map
+    }
+
+    /// Token usage and plan limits across all sessions.
+    pub fn usage_summary(&self) -> usage::Summary {
+        let sessions = self.sessions.read().unwrap();
+        let inputs: Vec<usage::Input> = sessions
+            .iter()
+            .map(|s| usage::Input {
+                tool: &s.meta.tool,
+                id: &s.meta.id,
+                remote: s.remote,
+                agent: s.meta.agent,
+                project_key: &s.project.key,
+                project_name: &s.project.name,
+                project_path: &s.project.path,
+                title: &s.meta.title,
+                key: s.key(),
+                usage: &s.usage,
+            })
+            .collect();
+        usage::summarize(&inputs, (now_ms() / 1000.0) as i64)
     }
 
     pub fn find(&self, source: &str, id: &str) -> Result<Session, String> {
