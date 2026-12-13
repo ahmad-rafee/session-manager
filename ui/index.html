@@ -1,0 +1,467 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Session Manager</title>
+<style>
+  :root {
+    --bg: #111214; --panel: #18191c; --raised: #202226; --line: #2b2d32;
+    --text: #e6e6e6; --muted: #9a9ca3; --faint: #6c6f76;
+    --claude: #d98a5f; --codex: #7aa7e0; --live: #5cc28a; --danger: #e5675f; --accent: #c9b2ff;
+    --mono: ui-monospace, "Cascadia Code", "JetBrains Mono", Consolas, monospace;
+    color-scheme: dark;
+  }
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  body { margin: 0; font: 14px/1.45 system-ui, "Segoe UI", sans-serif; background: var(--bg); color: var(--text); height: 100vh; display: flex; flex-direction: column; }
+  button, input, select { font: inherit; color: inherit; }
+  button { background: var(--raised); border: 1px solid var(--line); border-radius: 6px; padding: 5px 10px; cursor: pointer; }
+  button:hover { border-color: #44474e; }
+  button:focus-visible, input:focus-visible, select:focus-visible, .open:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+  button.primary { background: #2c2740; border-color: #4a3f73; }
+  button.danger { color: var(--danger); }
+  button:disabled { opacity: .45; cursor: default; }
+  input, select { background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 5px 8px; }
+  code, .mono { font-family: var(--mono); font-size: 12.5px; }
+
+  header { display: flex; align-items: center; gap: 16px; padding: 10px 16px; border-bottom: 1px solid var(--line); background: var(--panel); flex-wrap: wrap; }
+  header h1 { font-size: 15px; margin: 0; font-weight: 600; }
+  .stats { display: flex; gap: 14px; color: var(--muted); font-size: 13px; flex-wrap: wrap; }
+  .stats b { color: var(--text); font-weight: 600; }
+  header .spacer { flex: 1; }
+  #indexing { color: var(--muted); font-size: 12px; }
+
+  .filters { display: flex; gap: 8px; padding: 10px 16px; border-bottom: 1px solid var(--line); flex-wrap: wrap; align-items: center; }
+  .filters input[type=search] { flex: 1 1 260px; min-width: 200px; }
+  .seg { display: inline-flex; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; }
+  .seg button { border: 0; border-radius: 0; background: var(--panel); padding: 5px 10px; }
+  .seg button[aria-pressed=true] { background: var(--raised); color: var(--text); box-shadow: inset 0 -2px 0 var(--accent); }
+  .seg button[aria-pressed=false] { color: var(--muted); }
+  .bulk { display: none; gap: 8px; align-items: center; color: var(--muted); }
+  .bulk.on { display: inline-flex; }
+
+  main { flex: 1; display: grid; grid-template-columns: minmax(380px, 44%) 1fr; min-height: 0; }
+  #list { overflow-y: auto; border-right: 1px solid var(--line); }
+  .group { position: sticky; top: 0; z-index: 1; background: var(--bg); padding: 8px 16px 4px; font-size: 12px; color: var(--faint); border-bottom: 1px solid var(--line); }
+  .row { display: grid; grid-template-columns: 20px 1fr; gap: 10px; padding: 9px 16px; border-bottom: 1px solid #1d1e21; cursor: pointer; align-items: start; }
+  .row .open { display: grid; grid-template-columns: 1fr auto; gap: 10px; align-items: start; min-width: 0; width: 100%; padding: 0; border: 0; background: none; text-align: left; cursor: pointer; }
+  .row .open > span { display: block; min-width: 0; }
+  .title, .meta { display: block; }
+  .row:hover { background: #16171a; }
+  .row.sel { background: #1c1b24; box-shadow: inset 3px 0 0 var(--accent); }
+  .row input { margin-top: 3px; }
+  .title { font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .row .meta, .meta { display: flex; gap: 8px; color: var(--muted); font-size: 12px; margin-top: 2px; flex-wrap: wrap; align-items: center; }
+  .meta .path { font-family: var(--mono); font-size: 11.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 340px; }
+  .when { color: var(--muted); font-size: 12px; white-space: nowrap; text-align: right; }
+  .tag { font-size: 11px; padding: 0 6px; border-radius: 4px; border: 1px solid var(--line); line-height: 17px; white-space: nowrap; }
+  .tag.claude { color: var(--claude); border-color: #4d3526; }
+  .tag.codex { color: var(--codex); border-color: #2a3c52; }
+  .tag.live { color: var(--live); border-color: #24493a; }
+  .tag.live::before { content: ""; display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: var(--live); margin-right: 5px; vertical-align: 1px; }
+  .tag.recent { color: #d7c46a; border-color: #4a4426; }
+  mark { background: #5b4a12; color: #fff1c2; border-radius: 2px; padding: 0 1px; }
+  mark.cur { background: #c9a227; color: #111; }
+  .snip { display: block; margin-top: 4px; font-size: 12px; color: #b9bbc1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .snip .who { color: var(--faint); margin-right: 4px; }
+  .hits { color: #d7c46a; }
+  #searchInfo { color: var(--muted); font-size: 12px; }
+  .matchNav { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; color: var(--muted); }
+  .matchNav button { padding: 2px 8px; }
+  .empty { padding: 40px 16px; color: var(--muted); text-align: center; }
+
+  #detail { overflow-y: auto; min-width: 0; }
+  .dhead { position: sticky; top: 0; background: var(--panel); border-bottom: 1px solid var(--line); padding: 14px 20px; z-index: 1; }
+  .dhead h2 { margin: 0 0 6px; font-size: 16px; font-weight: 600; display: flex; gap: 8px; align-items: center; }
+  .dhead h2 span { overflow: hidden; text-overflow: ellipsis; }
+  .kv { display: grid; grid-template-columns: max-content 1fr; gap: 2px 12px; font-size: 12.5px; color: var(--muted); }
+  .kv dd { margin: 0; color: var(--text); font-family: var(--mono); font-size: 12px; overflow-wrap: anywhere; }
+  .actions { display: flex; gap: 8px; margin-top: 10px; flex-wrap: wrap; align-items: center; }
+  .cmd { display: flex; align-items: center; gap: 6px; background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 3px 4px 3px 10px; }
+  .cmd code { color: var(--accent); }
+  .cmd button { padding: 2px 8px; font-size: 12px; }
+  .msgs { padding: 14px 20px 60px; display: flex; flex-direction: column; gap: 10px; }
+  .msg { border-radius: 8px; padding: 10px 12px; white-space: pre-wrap; overflow-wrap: anywhere; max-width: 100%; }
+  .msg.user { background: #232030; border: 1px solid #383250; align-self: flex-end; max-width: 88%; }
+  .msg.assistant { background: var(--panel); border: 1px solid var(--line); }
+  .msg .who { font-size: 11px; color: var(--faint); margin-bottom: 4px; white-space: normal; }
+  details.tool { border: 1px dashed var(--line); border-radius: 6px; padding: 4px 10px; font-size: 12.5px; color: var(--muted); }
+  details.tool summary { cursor: pointer; }
+  details.tool pre { white-space: pre-wrap; overflow-wrap: anywhere; font-family: var(--mono); font-size: 11.5px; color: #b9bbc1; max-height: 340px; overflow: auto; margin: 6px 0; }
+  details.tool.err summary { color: var(--danger); }
+  .placeholder { color: var(--faint); padding: 60px 20px; text-align: center; }
+  .toolsToggle { font-size: 12px; color: var(--muted); display: inline-flex; gap: 6px; align-items: center; }
+
+  dialog { background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: 10px; padding: 0; width: min(760px, 94vw); }
+  dialog::backdrop { background: #0009; }
+  dialog .dh { display: flex; justify-content: space-between; align-items: center; padding: 12px 16px; border-bottom: 1px solid var(--line); }
+  dialog .df { display: flex; justify-content: flex-end; gap: 8px; padding: 12px 16px; border-top: 1px solid var(--line); }
+  dialog .df button.danger { background: #3a1d1d; border-color: #6b2f2c; }
+  dialog .db { padding: 12px 16px; max-height: 60vh; overflow: auto; }
+  .trow { display: grid; grid-template-columns: 1fr auto; gap: 10px; padding: 8px 0; border-bottom: 1px solid var(--line); align-items: center; }
+  #toast { position: fixed; bottom: 16px; left: 50%; transform: translateX(-50%); background: var(--raised); border: 1px solid var(--line); padding: 8px 14px; border-radius: 8px; opacity: 0; transition: opacity .2s; pointer-events: none; }
+  #toast.on { opacity: 1; }
+  @media (max-width: 860px) { main { grid-template-columns: 1fr; } #detail { display: none; } main.showDetail #list { display: none; } main.showDetail #detail { display: block; } }
+</style>
+</head>
+<body>
+<header>
+  <h1>Session Manager</h1>
+  <div class="stats" id="stats"></div>
+  <div class="spacer"></div>
+  <span id="indexing" aria-live="polite"></span>
+  <button id="trashBtn">Trash</button>
+  <button id="reindex">Rescan</button>
+</header>
+
+<div class="filters">
+  <input type="search" id="q" placeholder="Search titles and conversations. Use &quot;quotes&quot; for phrases   ( / )" aria-label="Search sessions and transcripts">
+  <div class="seg" id="fTool" role="group" aria-label="Tool">
+    <button data-v="all" aria-pressed="true">All</button><button data-v="claude" aria-pressed="false">Claude</button><button data-v="codex" aria-pressed="false">Codex</button>
+  </div>
+  <div class="seg" id="fEnv" role="group" aria-label="Environment">
+    <button data-v="all" aria-pressed="true">Both</button><button data-v="wsl" aria-pressed="false">WSL</button><button data-v="windows" aria-pressed="false">Windows</button>
+  </div>
+  <select id="fProject" aria-label="Project folder"><option value="">All folders</option></select>
+  <select id="fSort" aria-label="Sort">
+    <option value="mtime">Last active</option><option value="start">Started</option><option value="messages">Most messages</option><option value="size">Largest</option><option value="hits">Most matches</option>
+  </select>
+  <label class="toolsToggle"><input type="checkbox" id="fLive"> Running only</label>
+  <label class="toolsToggle"><input type="checkbox" id="fEmpty"> Hide empty</label>
+  <span id="searchInfo" aria-live="polite"></span>
+  <span class="bulk" id="bulk"><span id="bulkCount"></span><button class="danger" id="bulkTrash">Move to trash</button><button id="bulkClear">Clear</button></span>
+</div>
+
+<main id="main">
+  <section id="list" aria-label="Sessions"></section>
+  <section id="detail" aria-label="Session detail"><div class="placeholder">Select a session to read its transcript, resume it, or rename it.<br><br><span class="mono">j / k</span> to move, <span class="mono">Enter</span> to open</div></section>
+</main>
+
+<dialog id="trashDlg">
+  <div class="dh"><b>Trash</b><span><button class="danger" id="purgeAll">Empty trash</button> <button id="closeTrash">Close</button></span></div>
+  <div class="db" id="trashBody"></div>
+</dialog>
+<dialog id="renameDlg" aria-labelledby="renameTitle">
+  <form method="dialog">
+    <div class="dh"><b id="renameTitle">Rename session</b></div>
+    <div class="db"><input id="renameInput" style="width:100%" maxlength="200" aria-label="New title"></div>
+    <div class="df"><button type="button" data-close>Cancel</button><button value="ok" class="primary">Save</button></div>
+  </form>
+</dialog>
+<dialog id="confirmDlg" aria-labelledby="confirmText">
+  <form method="dialog">
+    <div class="db"><p id="confirmText" style="margin:4px 0"></p></div>
+    <div class="df"><button type="button" data-close>Cancel</button><button value="ok" id="confirmOk" class="primary">OK</button></div>
+  </form>
+</dialog>
+<div id="toast" role="status"></div>
+
+<script>
+const $ = s => document.querySelector(s);
+const state = { sessions: [], sel: null, checked: new Set(), tool: 'all', env: 'all', showTools: false };
+const key = s => `${s.source}:${s.id}`;
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
+// Every action is a command implemented in Rust (src-tauri/src/main.rs).
+const call = (cmd, args) => window.__TAURI__.core.invoke(cmd, args).catch(e => { throw new Error(String(e)); });
+function toast(m) { const t = $('#toast'); t.textContent = m; t.classList.add('on'); clearTimeout(t._h); t._h = setTimeout(() => t.classList.remove('on'), 2400); }
+
+function ago(ms) {
+  const s = (Date.now() - ms) / 1000;
+  if (s < 60) return 'just now';
+  if (s < 3600) return `${Math.floor(s / 60)}m ago`;
+  if (s < 86400) return `${Math.floor(s / 3600)}h ago`;
+  if (s < 86400 * 30) return `${Math.floor(s / 86400)}d ago`;
+  return new Date(ms).toLocaleDateString();
+}
+const size = b => b > 1e6 ? (b / 1e6).toFixed(1) + ' MB' : Math.max(1, Math.round(b / 1e3)) + ' KB';
+const shortPath = p => (p || '').replace(/^\/home\/[^/]+/, '~').replace(/^C:\\Users\\[^\\]+/i, '%USERPROFILE%');
+const dayLabel = ms => {
+  const d = new Date(ms), t = new Date(); t.setHours(0, 0, 0, 0);
+  const diff = (t - new Date(d).setHours(0, 0, 0, 0)) / 864e5;
+  return diff <= 0 ? 'Today' : diff === 1 ? 'Yesterday' : diff < 7 ? 'This week' : diff < 31 ? 'This month' : d.toLocaleDateString(undefined, { month: 'long', year: 'numeric' });
+};
+
+async function load(force) {
+  if (force) { $('#indexing').textContent = 'Rescanning…'; await call('reindex'); }
+  const j = await call('list_sessions');
+  state.sessions = j.sessions;
+  state.indexing = j.index.running;
+  const ix = j.index;
+  $('#indexing').textContent = ix.running ? `Indexing ${ix.done}/${ix.total}…` : ix.lastRun ? `Scanned ${ago(ix.lastRun)}` : '';
+  if (ix.running) setTimeout(load, 1500);
+  renderStats(); renderProjects(); renderList();
+}
+
+function renderStats() {
+  const c = (t, e) => state.sessions.filter(s => s.tool === t && s.env === e).length;
+  const live = state.sessions.filter(s => s.live).length;
+  const bytes = state.sessions.reduce((a, s) => a + s.size, 0);
+  $('#stats').innerHTML = `<span>Claude <b>${c('claude', 'wsl')}</b> WSL · <b>${c('claude', 'windows')}</b> Win</span>
+    <span>Codex <b>${c('codex', 'wsl')}</b> WSL · <b>${c('codex', 'windows')}</b> Win</span>
+    <span><b>${live}</b> running</span><span><b>${size(bytes)}</b> on disk</span>`;
+}
+
+function renderProjects() {
+  const sel = $('#fProject'), cur = sel.value, counts = {};
+  for (const s of state.sessions) if (s.cwd) counts[s.cwd] = (counts[s.cwd] || 0) + 1;
+  sel.innerHTML = '<option value="">All folders</option>' + Object.entries(counts).sort((a, b) => b[1] - a[1])
+    .map(([p, n]) => `<option value="${esc(p)}">${esc(shortPath(p))} (${n})</option>`).join('');
+  sel.value = counts[cur] ? cur : '';
+}
+
+// Same rules as parse_terms in src-tauri/src/store.rs: lowercase words, "quoted phrases" kept together, all must match.
+function parseTerms(q) {
+  return [...String(q || '').matchAll(/"([^"]+)"|(\S+)/g)].map(m => (m[1] ?? m[2]).trim().toLowerCase()).filter(Boolean).slice(0, 8);
+}
+const reEsc = t => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+/** Wrap search terms in <mark>. Takes already-escaped HTML; terms are escaped the same way. */
+function hl(html, terms) {
+  if (!terms?.length) return html;
+  // Step over HTML entities (&amp; &#39; …) so a term like "amp" can't split one.
+  const re = new RegExp(`(&(?:#\\d+|\\w+);)|${terms.map(t => reEsc(esc(t))).sort((a, b) => b.length - a.length).join('|')}`, 'gi');
+  return html.replace(re, (m, entity) => entity ? entity : `<mark>${m}</mark>`);
+}
+
+let searchSeq = 0;
+async function runContentSearch() {
+  const q = $('#q').value.trim(), seq = ++searchSeq;
+  if (q.replace(/"/g, '').length < 2) { state.content = null; $('#searchInfo').textContent = ''; renderList(); return; }
+  $('#searchInfo').textContent = 'Searching conversations…';
+  try {
+    const j = await call('search', { q });
+    if (seq !== searchSeq) return;
+    state.content = { terms: j.terms, map: new Map(j.results.map(r => [`${r.source}:${r.id}`, r])) };
+    const ix = j.textIndex;
+    $('#searchInfo').textContent = `${j.results.length} conversation${j.results.length === 1 ? '' : 's'} match · ${j.tookMs} ms` +
+      (ix.running ? ` · still indexing ${ix.done}/${ix.total}` : '');
+  } catch (e) { $('#searchInfo').textContent = e.message; }
+  renderList();
+}
+
+function filtered() {
+  const terms = parseTerms($('#q').value), proj = $('#fProject').value, sort = $('#fSort').value;
+  const content = state.content?.map;
+  const liveOnly = $('#fLive').checked, hideEmpty = $('#fEmpty').checked;
+  let list = state.sessions.filter(s =>
+    (state.tool === 'all' || s.tool === state.tool) && (state.env === 'all' || s.env === state.env) &&
+    (!proj || s.cwd === proj) && (!liveOnly || s.live || s.recent) && (!hideEmpty || s.userMsgs > 0) &&
+    (!terms.length || metaMatch(s, terms) || content?.has(key(s))));
+  const hits = s => (content?.get(key(s))?.hits || 0) + (terms.length && metaMatch(s, terms) ? 1e6 : 0);
+  const by = { mtime: s => s.mtime, start: s => Date.parse(s.start) || 0, messages: s => s.messages, size: s => s.size, hits }[sort];
+  return list.sort((a, b) => by(b) - by(a));
+}
+
+function metaMatch(s, terms) {
+  const hay = [s.title, s.firstPrompt, s.cwd, s.branch, s.id].filter(Boolean).join('\n').toLowerCase();
+  return terms.every(t => hay.includes(t));
+}
+
+function renderList() {
+  const list = filtered(), el = $('#list'), terms = parseTerms($('#q').value);
+  if (!list.length) { el.innerHTML = `<div class="empty">${state.sessions.length ? 'No sessions match these filters.' : state.indexing ? 'Reading your sessions…' : 'No Claude Code or Codex sessions found on Windows or in running WSL distros.'}</div>`; return; }
+  let html = '', last = null;
+  const grouped = $('#fSort').value === 'mtime';
+  for (const s of list) {
+    if (grouped) { const g = dayLabel(s.mtime); if (g !== last) { html += `<div class="group">${g}</div>`; last = g; } }
+    const k = key(s), hit = state.content?.map.get(k);
+    html += `<div class="row ${state.sel === k ? 'sel' : ''}" data-k="${esc(k)}">
+      <input type="checkbox" aria-label="Select ${esc(s.title)}" ${state.checked.has(k) ? 'checked' : ''}>
+      <button type="button" class="open" ${state.sel === k ? 'aria-current="true"' : ''}><span>
+        <span class="title" title="${esc(s.title)}">${hl(esc(s.title), terms)}</span>
+        <span class="meta">
+          <span class="tag ${s.tool}">${s.tool === 'claude' ? 'Claude' : 'Codex'}</span>
+          <span class="tag" title="${esc(s.distro || '')}">${s.env === 'wsl' ? 'WSL' : 'Windows'}</span>
+          ${s.live ? `<span class="tag live" title="pid ${s.live.pid}">${esc(s.live.status || 'running')}</span>` : s.recent ? '<span class="tag recent">active</span>' : ''}
+          ${s.archived ? '<span class="tag">archived</span>' : ''}${s.remote ? '<span class="tag">desktop · ssh</span>' : ''}
+          <span class="path" title="${esc(s.cwd)}">${esc(shortPath(s.cwd))}</span>
+          ${s.branch ? `<span class="mono">⎇ ${esc(s.branch)}</span>` : ''}
+        </span>
+        ${hit ? `<span class="snip"><span class="who">${hit.snippets[0].role === 'user' ? 'You:' : 'Assistant:'}</span>${hl(esc(hit.snippets[0].text), terms)}</span>` : ''}
+      </span>
+      <span class="when">${ago(s.mtime)}<br><span style="color:var(--faint)">${s.messages} msg · ${size(s.size)}</span>${hit ? `<br><span class="hits">${hit.hits} match${hit.hits === 1 ? '' : 'es'}</span>` : ''}</span></button>
+    </div>`;
+  }
+  const focusedKey = document.activeElement?.closest?.('.row')?.dataset.k;
+  el.innerHTML = html;
+  if (focusedKey) el.querySelector(`.row[data-k="${CSS.escape(focusedKey)}"] .open`)?.focus();
+  updateBulk();
+}
+
+function updateBulk() {
+  const n = state.checked.size;
+  $('#bulk').classList.toggle('on', n > 0);
+  $('#bulkCount').textContent = `${n} selected`;
+}
+
+async function openSession(k) {
+  state.sel = k;
+  document.querySelectorAll('.row').forEach(r => {
+    r.classList.toggle('sel', r.dataset.k === k);
+    r.querySelector('.open')?.toggleAttribute('aria-current', r.dataset.k === k);
+  });
+  $('#main').classList.add('showDetail');
+  const [source, id] = [k.slice(0, k.indexOf(':')), k.slice(k.indexOf(':') + 1)];
+  const d = $('#detail');
+  d.innerHTML = '<div class="placeholder">Loading transcript…</div>';
+  let j;
+  try { j = await call('transcript', { source, id }); }
+  catch (e) { d.innerHTML = `<div class="placeholder">${esc(e.message)}</div>`; return; }
+  if (state.sel !== k) return;
+  const s = j.session;
+  const cdCmd = s.cwd ? (s.env === 'wsl' ? `cd "${s.cwd}" && ${j.resume}` : `cd /d "${s.cwd}" && ${j.resume}`) : j.resume;
+  d.innerHTML = `<div class="dhead">
+      <button class="back" id="back" style="display:none">← Back</button>
+      <h2><span class="tag ${s.tool}">${s.tool === 'claude' ? 'Claude' : 'Codex'}</span><span title="${esc(s.title)}">${esc(s.title)}</span></h2>
+      <dl class="kv">
+        <dt>Folder</dt><dd>${esc(s.cwd || '-')}</dd>
+        <dt>Session</dt><dd>${esc(s.id)}</dd>
+        <dt>Where</dt><dd>${s.env === 'wsl' ? 'WSL · ' + esc(s.distro || '') : 'Windows'}${s.branch ? ' · branch ' + esc(s.branch) : ''}${s.version ? ' · v' + esc(s.version) : ''}${s.live ? ` · running, pid ${s.live.pid}` : ''}</dd>
+        <dt>Active</dt><dd>${s.start ? new Date(s.start).toLocaleString() : '-'} → ${new Date(s.mtime).toLocaleString()}</dd>
+      </dl>
+      <div class="actions">
+        ${s.remote ? '<span class="tag">Desktop app session over SSH: resume it from the Claude desktop app</span><span class="cmd" style="display:none"><button id="aCopy"></button></span><button id="aLaunch" style="display:none"></button>' : `<button class="primary" id="aLaunch" ${s.live ? 'disabled title="Already running"' : ''}>Resume in terminal</button>
+        <span class="cmd"><code>${esc(cdCmd)}</code><button id="aCopy">Copy</button></span>`}
+        <button id="aRename">Rename</button>
+        <button class="danger" id="aTrash" ${s.live ? 'disabled title="Stop the session first"' : ''}>Move to trash</button>
+        <label class="toolsToggle"><input type="checkbox" id="aTools" ${state.showTools ? 'checked' : ''}> Show tool calls</label>
+        <span class="matchNav" id="matchNav" hidden><button id="mPrev" aria-label="Previous match">▲</button><button id="mNext" aria-label="Next match">▼</button><span id="mCount"></span></span>
+      </div>
+    </div>
+    <div class="msgs" id="msgs"></div>`;
+  renderMsgs(j.messages);
+  $('#aTools').onchange = e => { state.showTools = e.target.checked; renderMsgs(j.messages); };
+  $('#mNext').onclick = () => gotoMatch(state.matchIdx + 1);
+  $('#mPrev').onclick = () => gotoMatch(state.matchIdx - 1);
+  $('#aCopy').onclick = () => navigator.clipboard.writeText(cdCmd).then(() => toast('Command copied'));
+  $('#aLaunch').onclick = async () => {
+    try { const r = await call('launch', { source, id }); toast(`Opened Windows Terminal: ${r.cmd}`); }
+    catch (e) { toast(e.message); }
+  };
+  $('#aRename').onclick = async () => {
+    const t = await askTitle(s.title); if (!t) return;
+    try { await call('rename', { source, id, title: t }); toast('Renamed'); await load(); openSession(k); }
+    catch (e) { toast(e.message); }
+  };
+  $('#aTrash').onclick = async () => {
+    if (!(await askConfirm(`Move "${s.title}" to trash? You can restore it from the Trash panel.`, 'Move to trash'))) return;
+    try { await call('trash', { source, id }); toast('Moved to trash'); state.sel = null; d.innerHTML = '<div class="placeholder">Moved to trash.</div>'; await load(); }
+    catch (e) { toast(e.message); }
+  };
+  if (matchMedia('(max-width: 860px)').matches) { $('#back').style.display = ''; $('#back').onclick = () => $('#main').classList.remove('showDetail'); }
+}
+
+// In-app replacements for window.confirm/prompt, which WebView2 titles "tauri.localhost says".
+document.addEventListener('click', e => { const b = e.target.closest('[data-close]'); if (b) b.closest('dialog').close('cancel'); });
+
+function askConfirm(text, okLabel = 'OK', danger = false) {
+  const dlg = $('#confirmDlg'), ok = $('#confirmOk');
+  $('#confirmText').textContent = text;
+  ok.textContent = okLabel;
+  ok.className = danger ? 'danger' : 'primary';
+  dlg.returnValue = '';
+  dlg.showModal(); ok.focus();
+  return new Promise(res => dlg.addEventListener('close', () => res(dlg.returnValue === 'ok'), { once: true }));
+}
+
+function askTitle(current) {
+  const dlg = $('#renameDlg'), inp = $('#renameInput');
+  inp.value = current; dlg.returnValue = '';
+  dlg.showModal(); inp.select();
+  return new Promise(res => dlg.addEventListener('close', () => res(dlg.returnValue === 'ok' ? inp.value.trim() : null), { once: true }));
+}
+
+function renderMsgs(msgs) {
+  const el = $('#msgs'), terms = parseTerms($('#q').value);
+  const fmt = ts => ts ? new Date(ts).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '';
+  const parts = [];
+  let hiddenTools = 0;
+  for (const m of msgs) {
+    if (m.role === 'user' || m.role === 'assistant') {
+      if (hiddenTools && !state.showTools) { parts.push(`<details class="tool"><summary>${hiddenTools} tool step${hiddenTools > 1 ? 's' : ''} hidden</summary></details>`); hiddenTools = 0; }
+      parts.push(`<div class="msg ${m.role}"><div class="who">${m.role === 'user' ? 'You' : 'Assistant'} · ${fmt(m.ts)}</div>${hl(esc(m.text), terms)}</div>`);
+    } else if (state.showTools) {
+      const label = m.role === 'tool' ? `→ ${esc(m.name)}` : m.error ? '← error' : '← result';
+      parts.push(`<details class="tool ${m.error ? 'err' : ''}"><summary>${label} <span style="color:var(--faint)">${esc((m.text || '').split('\n')[0].slice(0, 110))}</span></summary><pre>${hl(esc(m.text), terms)}</pre></details>`);
+    } else if (m.role === 'tool') hiddenTools++;
+  }
+  el.innerHTML = parts.join('') || '<div class="placeholder">No messages in this session.</div>';
+  state.marks = [...el.querySelectorAll('mark')].filter(m => !m.closest('details:not([open])'));
+  $('#matchNav').hidden = !state.marks.length;
+  if (state.marks.length) gotoMatch(0);
+}
+
+function gotoMatch(i) {
+  const marks = state.marks || [];
+  if (!marks.length) return;
+  state.matchIdx = (i + marks.length) % marks.length;
+  marks.forEach((m, n) => m.classList.toggle('cur', n === state.matchIdx));
+  marks[state.matchIdx].scrollIntoView({ block: 'center' });
+  $('#mCount').textContent = `${state.matchIdx + 1} of ${marks.length}`;
+}
+
+// ---------- events ----------
+$('#list').addEventListener('click', e => {
+  const row = e.target.closest('.row'); if (!row) return;
+  if (e.target.matches('input[type=checkbox]')) {
+    e.target.checked ? state.checked.add(row.dataset.k) : state.checked.delete(row.dataset.k); updateBulk(); return;
+  }
+  openSession(row.dataset.k);
+});
+for (const id of ['fTool', 'fEnv']) $('#' + id).addEventListener('click', e => {
+  const b = e.target.closest('button'); if (!b) return;
+  for (const x of $('#' + id).children) x.setAttribute('aria-pressed', x === b);
+  state[id === 'fTool' ? 'tool' : 'env'] = b.dataset.v; renderList();
+});
+let qT; $('#q').addEventListener('input', () => { clearTimeout(qT); renderList(); qT = setTimeout(runContentSearch, 250); });
+for (const id of ['fProject', 'fSort', 'fLive', 'fEmpty']) $('#' + id).addEventListener('change', renderList);
+$('#reindex').onclick = () => load(true).catch(e => toast(e.message));
+$('#bulkClear').onclick = () => { state.checked.clear(); renderList(); };
+$('#bulkTrash').onclick = async () => {
+  const items = [...state.checked].map(k => ({ source: k.slice(0, k.indexOf(':')), id: k.slice(k.indexOf(':') + 1) }));
+  if (!(await askConfirm(`Move ${items.length} session${items.length === 1 ? '' : 's'} to trash? You can restore them from the Trash panel.`, 'Move to trash'))) return;
+  const r = await call('trash_many', { items });
+  const bad = r.results.filter(x => !x.ok);
+  toast(bad.length ? `${items.length - bad.length} trashed, ${bad.length} skipped: ${bad[0].error}` : `${items.length} moved to trash`);
+  state.checked.clear(); await load();
+};
+
+async function showTrash() {
+  const items = await call('trash_list');
+  $('#trashBody').innerHTML = items.length ? items.map(t => `<div class="trow">
+      <div><div class="title">${esc(t.meta.title)}</div><div class="meta"><span class="tag ${t.meta.tool}">${t.meta.tool}</span><span class="tag">${t.meta.env}</span><span>trashed ${ago(t.trashedAt)}</span><span class="path">${esc(shortPath(t.meta.cwd))}</span></div></div>
+      <div><button data-restore="${esc(t.stored)}">Restore</button> <button class="danger" data-purge="${esc(t.stored)}">Delete</button></div></div>`).join('')
+    : '<div class="empty">Trash is empty.</div>';
+  $('#trashDlg').open || $('#trashDlg').showModal();
+}
+$('#trashBtn').onclick = showTrash;
+$('#closeTrash').onclick = () => $('#trashDlg').close();
+$('#trashBody').addEventListener('click', async e => {
+  const r = e.target.dataset.restore, p = e.target.dataset.purge;
+  try {
+    if (r) { await call('trash_restore', { stored: r }); toast('Restored'); await load(); }
+    if (p) { if (!(await askConfirm('Delete this session permanently? This cannot be undone.', 'Delete', true))) return; await call('trash_purge', { stored: p }); toast('Deleted'); }
+    if (r || p) showTrash();
+  } catch (err) { toast(err.message); }
+});
+$('#purgeAll').onclick = async () => {
+  if (!(await askConfirm('Permanently delete everything in the trash? This cannot be undone.', 'Empty trash', true))) return;
+  await call('trash_purge', { stored: '*' }); toast('Trash emptied'); showTrash();
+};
+
+document.addEventListener('keydown', e => {
+  if (e.target.matches('input, select, textarea') || document.querySelector('dialog[open]')) return;
+  if (e.key === '/') { e.preventDefault(); $('#q').focus(); }
+  if (e.key === 'j' || e.key === 'k') {
+    const rows = [...document.querySelectorAll('.row')]; if (!rows.length) return;
+    let i = rows.findIndex(r => r.dataset.k === state.sel);
+    i = Math.max(0, Math.min(rows.length - 1, i + (e.key === 'j' ? 1 : -1)));
+    rows[i].querySelector('.open').focus(); rows[i].scrollIntoView({ block: 'nearest' }); openSession(rows[i].dataset.k);
+  }
+});
+setInterval(() => { if (!document.hidden) load().catch(() => {}); }, 30000);
+load().catch(e => { $('#list').innerHTML = `<div class="empty">${esc(e.message)}</div>`; });
+</script>
+</body>
+</html>

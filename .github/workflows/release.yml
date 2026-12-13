@@ -1,0 +1,102 @@
+name: Release
+
+# Push a tag like v1.2.0 to build the Windows app and publish a GitHub release.
+# Run it by hand (Actions → Release → Run workflow) to build a test zip without releasing.
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Check UI script syntax
+        run: |
+          $html = Get-Content ui/index.html -Raw
+          $js = [regex]::Match($html, '(?s)<script>(.*)</script>').Groups[1].Value
+          Set-Content -Path $env:RUNNER_TEMP/ui.js -Value $js
+          node --check $env:RUNNER_TEMP/ui.js
+
+      - name: Work out version
+        id: version
+        run: |
+          if ($env:GITHUB_REF_TYPE -eq 'tag') { $v = $env:GITHUB_REF_NAME -replace '^v', '' }
+          else { $v = (Get-Content src-tauri/tauri.conf.json -Raw | ConvertFrom-Json).version + "-dev.$env:GITHUB_RUN_NUMBER" }
+          if ($v -notmatch '^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$') { throw "Tag must look like v1.2.3, got '$v'" }
+          "version=$v" >> $env:GITHUB_OUTPUT
+          Write-Host "Version $v"
+
+      - name: Stamp version
+        working-directory: src-tauri
+        run: |
+          $v = '${{ steps.version.outputs.version }}'
+          $conf = Get-Content tauri.conf.json -Raw | ConvertFrom-Json
+          $conf.version = $v
+          $conf | ConvertTo-Json -Depth 20 | Set-Content tauri.conf.json -Encoding utf8NoBOM
+          (Get-Content Cargo.toml -Raw) -replace '(?m)^version = ".*"$', "version = `"$v`"" | Set-Content Cargo.toml -Encoding utf8NoBOM -NoNewline
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      # .cargo/config.toml defaults to the mingw target used for local WSL builds;
+      # --target overrides it so CI builds with MSVC.
+      - name: Build
+        working-directory: src-tauri
+        run: cargo build --release --target x86_64-pc-windows-msvc
+
+      - name: Package
+        id: package
+        run: |
+          $v = '${{ steps.version.outputs.version }}'
+          $name = "SessionManager-$v-windows-x64"
+          $out = "dist/$name"
+          $bin = "src-tauri/target/x86_64-pc-windows-msvc/release"
+          New-Item -ItemType Directory -Force $out | Out-Null
+          Copy-Item "$bin/SessionManager.exe" $out
+          if (Test-Path "$bin/WebView2Loader.dll") { Copy-Item "$bin/WebView2Loader.dll" $out }
+          Copy-Item README.md $out
+          Compress-Archive -Path "$out/*" -DestinationPath "dist/$name.zip"
+          $hash = (Get-FileHash "dist/$name.zip" -Algorithm SHA256).Hash.ToLower()
+          "$hash  $name.zip" | Set-Content "dist/$name.zip.sha256" -Encoding ascii
+          Get-ChildItem -Recurse dist | Format-Table FullName, Length
+          "name=$name" >> $env:GITHUB_OUTPUT
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.package.outputs.name }}
+          path: |
+            dist/${{ steps.package.outputs.name }}.zip
+            dist/${{ steps.package.outputs.name }}.zip.sha256
+
+      - name: Publish release
+        if: github.ref_type == 'tag'
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            dist/${{ steps.package.outputs.name }}.zip
+            dist/${{ steps.package.outputs.name }}.zip.sha256
+          generate_release_notes: true
+          prerelease: ${{ contains(steps.version.outputs.version, '-') }}
