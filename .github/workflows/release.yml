@@ -80,7 +80,8 @@ jobs:
           Copy-Item README.md $out
           Compress-Archive -Path "$out/*" -DestinationPath "dist/$name.zip"
           $hash = (Get-FileHash "dist/$name.zip" -Algorithm SHA256).Hash.ToLower()
-          "$hash  $name.zip" | Set-Content "dist/$name.zip.sha256" -Encoding ascii
+          # LF line ending, so `sha256sum -c` works on Linux and macOS too.
+          [IO.File]::WriteAllText("$PWD/dist/$name.zip.sha256", "$hash  $name.zip`n")
           Get-ChildItem -Recurse dist | Format-Table FullName, Length
           "name=$name" >> $env:GITHUB_OUTPUT
 
