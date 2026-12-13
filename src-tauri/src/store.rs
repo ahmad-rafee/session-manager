@@ -2,6 +2,9 @@
 
 use crate::parse::{self, Meta};
 use crate::projects::{self, Project};
+
+/// (distro, cwd): one folder as a session saw it.
+type FolderKey = (Option<String>, Option<String>);
 use crate::sources::{self, Source};
 use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
@@ -115,15 +118,21 @@ pub struct Store {
     text_building: AtomicBool,
     live_cache: Mutex<Option<(Instant, HashMap<String, Live>)>>,
     /// (distro, cwd) → project. Repos rarely move, so this lives as long as the app.
-    project_cache: Mutex<HashMap<(Option<String>, Option<String>), Project>>,
+    project_cache: Mutex<HashMap<FolderKey, Project>>,
 }
 
 pub fn now_ms() -> f64 {
-    SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis() as f64).unwrap_or(0.0)
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis() as f64)
+        .unwrap_or(0.0)
 }
 
 fn read_json<T: for<'de> Deserialize<'de> + Default>(path: &Path) -> T {
-    std::fs::read(path).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
+    std::fs::read(path)
+        .ok()
+        .and_then(|b| serde_json::from_slice(&b).ok())
+        .unwrap_or_default()
 }
 
 fn write_json<T: Serialize>(path: &Path, v: &T) {
@@ -148,8 +157,16 @@ pub fn parse_terms(q: &str) -> Vec<String> {
             continue;
         }
         if chars[i] == '"' {
-            if let Some(j) = chars[i + 1..].iter().position(|&c| c == '"').filter(|&j| j > 0) {
-                let t: String = chars[i + 1..i + 1 + j].iter().collect::<String>().trim().to_lowercase();
+            if let Some(j) = chars[i + 1..]
+                .iter()
+                .position(|&c| c == '"')
+                .filter(|&j| j > 0)
+            {
+                let t: String = chars[i + 1..i + 1 + j]
+                    .iter()
+                    .collect::<String>()
+                    .trim()
+                    .to_lowercase();
                 if !t.is_empty() {
                     out.push(t);
                 }
@@ -203,7 +220,9 @@ fn snippet(text: &str, at: usize, len: usize) -> String {
 #[cfg(windows)]
 fn windows_pid_alive(pid: u64) -> bool {
     use windows_sys::Win32::Foundation::{CloseHandle, STILL_ACTIVE};
-    use windows_sys::Win32::System::Threading::{GetExitCodeProcess, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION};
+    use windows_sys::Win32::System::Threading::{
+        GetExitCodeProcess, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
+    };
     unsafe {
         let h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid as u32);
         if h.is_null() {
@@ -230,7 +249,10 @@ impl Store {
             meta_cache: Mutex::new(HashMap::new()),
             text: RwLock::new(HashMap::new()),
             // "Running" from the start, so the UI shows progress (not "nothing found") before the first scan.
-            index: Mutex::new(Progress { running: true, ..Default::default() }),
+            index: Mutex::new(Progress {
+                running: true,
+                ..Default::default()
+            }),
             text_index: Mutex::new(Progress::default()),
             building: AtomicBool::new(false),
             text_building: AtomicBool::new(false),
@@ -246,7 +268,8 @@ impl Store {
     pub fn load_caches(&self) {
         *self.meta_cache.lock().unwrap() = read_json(&self.path("index-cache.json"));
         let mut text: HashMap<String, TextEntry> = read_json(&self.path("text-cache.json"));
-        text.par_iter_mut().for_each(|(_, e)| e.lower = e.msgs.iter().map(|m| m.2.to_lowercase()).collect());
+        text.par_iter_mut()
+            .for_each(|(_, e)| e.lower = e.msgs.iter().map(|m| m.2.to_lowercase()).collect());
         *self.text.write().unwrap() = text;
     }
 
@@ -271,7 +294,12 @@ impl Store {
         let jobs: Vec<(usize, PathBuf)> = srcs
             .par_iter()
             .enumerate()
-            .flat_map(|(i, s)| sources::list_files(s).into_iter().map(move |f| (i, f)).collect::<Vec<_>>())
+            .flat_map(|(i, s)| {
+                sources::list_files(s)
+                    .into_iter()
+                    .map(move |f| (i, f))
+                    .collect::<Vec<_>>()
+            })
             .collect();
         self.index.lock().unwrap().total = jobs.len();
         let done = AtomicUsize::new(0);
@@ -284,7 +312,12 @@ impl Store {
                 let out = (|| {
                     let md = std::fs::metadata(f).ok()?;
                     let size = md.len();
-                    let mtime = md.modified().ok()?.duration_since(UNIX_EPOCH).ok()?.as_millis() as f64;
+                    let mtime = md
+                        .modified()
+                        .ok()?
+                        .duration_since(UNIX_EPOCH)
+                        .ok()?
+                        .as_millis() as f64;
                     let sig = format!("{size}:{mtime}");
                     let key = f.to_string_lossy().into_owned();
                     let meta = match old.get(&key) {
@@ -293,7 +326,9 @@ impl Store {
                         _ => parse::index_codex(f).ok()?,
                     };
                     let remote = src.tool == "claude"
-                        && f.parent().and_then(|p| p.file_name()).is_some_and(|n| n.to_string_lossy().starts_with("ssh-"));
+                        && f.parent()
+                            .and_then(|p| p.file_name())
+                            .is_some_and(|n| n.to_string_lossy().starts_with("ssh-"));
                     let session = Session {
                         meta: meta.clone(),
                         env: src.env,
@@ -305,10 +340,18 @@ impl Store {
                         project: Project::default(),
                         file: f.clone(),
                     };
-                    Some((key, CachedMeta { sig, meta, v: parse::META_VERSION }, session))
+                    Some((
+                        key,
+                        CachedMeta {
+                            sig,
+                            meta,
+                            v: parse::META_VERSION,
+                        },
+                        session,
+                    ))
                 })();
                 let n = done.fetch_add(1, Ordering::Relaxed) + 1;
-                if n % 25 == 0 {
+                if n.is_multiple_of(25) {
                     self.index.lock().unwrap().done = n;
                 }
                 out
@@ -330,16 +373,29 @@ impl Store {
         }
 
         // Projects: one git-root lookup per distinct folder, in parallel (each is a few stats over 9P).
-        let roots: HashMap<String, Option<PathBuf>> = srcs.iter().map(|s| (s.key.clone(), s.distro_root.clone())).collect();
-        let wanted: HashSet<(Option<String>, Option<String>, String)> =
-            results.iter().map(|(_, _, s)| (s.distro.clone(), s.meta.cwd.clone(), s.source.clone())).collect();
+        let roots: HashMap<String, Option<PathBuf>> = srcs
+            .iter()
+            .map(|s| (s.key.clone(), s.distro_root.clone()))
+            .collect();
+        let wanted: HashSet<(Option<String>, Option<String>, String)> = results
+            .iter()
+            .map(|(_, _, s)| (s.distro.clone(), s.meta.cwd.clone(), s.source.clone()))
+            .collect();
         let missing: Vec<_> = {
             let pc = self.project_cache.lock().unwrap();
-            wanted.into_iter().filter(|(d, c, _)| !pc.contains_key(&(d.clone(), c.clone()))).collect()
+            wanted
+                .into_iter()
+                .filter(|(d, c, _)| !pc.contains_key(&(d.clone(), c.clone())))
+                .collect()
         };
         let found: Vec<_> = missing
             .par_iter()
-            .map(|(d, c, src)| ((d.clone(), c.clone()), projects::detect(c.as_deref(), roots.get(src).and_then(|r| r.as_deref()))))
+            .map(|(d, c, src)| {
+                (
+                    (d.clone(), c.clone()),
+                    projects::detect(c.as_deref(), roots.get(src).and_then(|r| r.as_deref())),
+                )
+            })
             .collect();
         let pc = {
             let mut pc = self.project_cache.lock().unwrap();
@@ -352,7 +408,10 @@ impl Store {
         let mut cache = HashMap::with_capacity(results.len());
         let mut list = Vec::with_capacity(results.len());
         for (k, c, mut s) in results {
-            s.project = pc.get(&(s.distro.clone(), s.meta.cwd.clone())).cloned().unwrap_or_default();
+            s.project = pc
+                .get(&(s.distro.clone(), s.meta.cwd.clone()))
+                .cloned()
+                .unwrap_or_default();
             if s.meta.tool == "codex" {
                 s.meta.title = titles
                     .get(&s.source)
@@ -387,29 +446,61 @@ impl Store {
         let sessions = self.sessions.read().unwrap().clone();
         let todo: Vec<&Session> = {
             let text = self.text.read().unwrap();
-            sessions.iter().filter(|s| text.get(&s.file.to_string_lossy().into_owned()).map(|e| e.sig.as_str()) != Some(&s.sig())).collect()
+            sessions
+                .iter()
+                .filter(|s| {
+                    text.get(&s.file.to_string_lossy().into_owned())
+                        .map(|e| e.sig.as_str())
+                        != Some(&s.sig())
+                })
+                .collect()
         };
-        *self.text_index.lock().unwrap() = Progress { running: true, done: 0, total: todo.len(), last_run: None };
+        *self.text_index.lock().unwrap() = Progress {
+            running: true,
+            done: 0,
+            total: todo.len(),
+            last_run: None,
+        };
         let done = AtomicUsize::new(0);
         let fresh: Vec<(String, TextEntry)> = todo
             .par_iter()
             .filter_map(|s| {
-                let msgs = if s.meta.tool == "claude" { parse::claude_transcript(&s.file) } else { parse::codex_transcript(&s.file) };
+                let msgs = if s.meta.tool == "claude" {
+                    parse::claude_transcript(&s.file)
+                } else {
+                    parse::codex_transcript(&s.file)
+                };
                 let n = done.fetch_add(1, Ordering::Relaxed) + 1;
-                if n % 10 == 0 {
+                if n.is_multiple_of(10) {
                     self.text_index.lock().unwrap().done = n;
                 }
                 let msgs: Vec<(u8, Option<String>, String)> = msgs
                     .ok()?
                     .into_iter()
                     .filter(|m| m.role == "user" || m.role == "assistant")
-                    .map(|m| (u8::from(m.role == "assistant"), m.ts, parse::clip(&m.text, MSG_CAP)))
+                    .map(|m| {
+                        (
+                            u8::from(m.role == "assistant"),
+                            m.ts,
+                            parse::clip(&m.text, MSG_CAP),
+                        )
+                    })
                     .collect();
                 let lower = msgs.iter().map(|m| m.2.to_lowercase()).collect();
-                Some((s.file.to_string_lossy().into_owned(), TextEntry { sig: s.sig(), msgs, lower }))
+                Some((
+                    s.file.to_string_lossy().into_owned(),
+                    TextEntry {
+                        sig: s.sig(),
+                        msgs,
+                        lower,
+                    },
+                ))
             })
             .collect();
-        let live: HashSet<String> = sessions.iter().map(|s| s.file.to_string_lossy().into_owned()).collect();
+        let live: HashSet<String> = sessions
+            .iter()
+            .map(|s| s.file.to_string_lossy().into_owned())
+            .collect();
         let changed = {
             let mut text = self.text.write().unwrap();
             let before = text.len();
@@ -448,28 +539,42 @@ impl Store {
                 for (i, low) in e.lower.iter().enumerate() {
                     let mut msg_hit = false;
                     for (ti, t) in terms.iter().enumerate() {
-                        let Some(at) = low.find(t.as_str()) else { continue };
+                        let Some(at) = low.find(t.as_str()) else {
+                            continue;
+                        };
                         seen[ti] = true;
                         if !msg_hit && snippets.len() < 3 {
                             let (role, ts, orig) = &e.msgs[i];
                             // Offsets from the lowercased text only line up when lowercasing kept the length.
                             let src = if orig.len() == low.len() { orig } else { low };
-                            snippets.push(Snippet { role: if *role == 1 { "assistant" } else { "user" }, ts: ts.clone(), text: snippet(src, at, t.len()) });
+                            snippets.push(Snippet {
+                                role: if *role == 1 { "assistant" } else { "user" },
+                                ts: ts.clone(),
+                                text: snippet(src, at, t.len()),
+                            });
                         }
                         msg_hit = true;
                         hits += low.matches(t.as_str()).count();
                     }
                 }
-                seen.iter().all(|x| *x).then(|| Hit { source: s.source.clone(), id: s.meta.id.clone(), hits, snippets })
+                seen.iter().all(|x| *x).then(|| Hit {
+                    source: s.source.clone(),
+                    id: s.meta.id.clone(),
+                    hits,
+                    snippets,
+                })
             })
             .collect();
-        results.sort_by(|a, b| b.hits.cmp(&a.hits));
+        results.sort_by_key(|h| std::cmp::Reverse(h.hits));
         results.truncate(400);
         (results, terms)
     }
 
     pub fn drop_text(&self, file: &Path) {
-        self.text.write().unwrap().remove(&file.to_string_lossy().into_owned());
+        self.text
+            .write()
+            .unwrap()
+            .remove(&file.to_string_lossy().into_owned());
     }
 
     /// Running Claude sessions, from `<.claude>/sessions/<pid>.json` with a liveness check
@@ -482,13 +587,29 @@ impl Store {
             }
         }
         let mut map = HashMap::new();
-        for src in self.sources.read().unwrap().iter().filter(|s| s.tool == "claude") {
-            for f in std::fs::read_dir(src.root.join("sessions")).into_iter().flatten().flatten() {
+        for src in self
+            .sources
+            .read()
+            .unwrap()
+            .iter()
+            .filter(|s| s.tool == "claude")
+        {
+            for f in std::fs::read_dir(src.root.join("sessions"))
+                .into_iter()
+                .flatten()
+                .flatten()
+            {
                 if f.path().extension().is_none_or(|e| e != "json") {
                     continue;
                 }
-                let Ok(v) = serde_json::from_slice::<serde_json::Value>(&std::fs::read(f.path()).unwrap_or_default()) else { continue };
-                let (Some(pid), Some(sid)) = (v["pid"].as_u64(), v["sessionId"].as_str()) else { continue };
+                let Ok(v) = serde_json::from_slice::<serde_json::Value>(
+                    &std::fs::read(f.path()).unwrap_or_default(),
+                ) else {
+                    continue;
+                };
+                let (Some(pid), Some(sid)) = (v["pid"].as_u64(), v["sessionId"].as_str()) else {
+                    continue;
+                };
                 let alive = match &src.distro_root {
                     Some(root) => root.join("proc").join(pid.to_string()).exists(),
                     None => windows_pid_alive(pid),
@@ -496,7 +617,11 @@ impl Store {
                 if alive {
                     map.insert(
                         format!("{}:{}", src.key, sid),
-                        Live { pid, status: v["status"].as_str().map(String::from), name: v["name"].as_str().map(String::from) },
+                        Live {
+                            pid,
+                            status: v["status"].as_str().map(String::from),
+                            name: v["name"].as_str().map(String::from),
+                        },
                     );
                 }
             }

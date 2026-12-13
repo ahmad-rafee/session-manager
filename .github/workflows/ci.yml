@@ -1,0 +1,40 @@
+name: CI
+
+# Checks every pull request and push to main: formatting, lints, tests and a release build.
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: src-tauri
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+          components: clippy, rustfmt
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+      - name: Check UI script syntax
+        working-directory: .
+        shell: pwsh
+        run: |
+          $html = Get-Content ui/index.html -Raw
+          $js = [regex]::Match($html, '(?s)<script>(.*)</script>').Groups[1].Value
+          Set-Content -Path $env:RUNNER_TEMP/ui.js -Value $js
+          node --check $env:RUNNER_TEMP/ui.js
+      - name: Format
+        run: cargo fmt --check
+      - name: Lint
+        run: cargo clippy --release --target x86_64-pc-windows-msvc -- -D warnings
+      - name: Test
+        run: cargo test --release --target x86_64-pc-windows-msvc

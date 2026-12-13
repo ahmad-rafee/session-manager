@@ -20,9 +20,14 @@ use tauri::{AppHandle, Manager, State, WindowEvent};
 type St<'a> = State<'a, Arc<Store>>;
 
 /// Runs blocking work off the UI thread.
-async fn blocking<T: Send + 'static>(store: &Arc<Store>, f: impl FnOnce(&Store) -> T + Send + 'static) -> Result<T, String> {
+async fn blocking<T: Send + 'static>(
+    store: &Arc<Store>,
+    f: impl FnOnce(&Store) -> T + Send + 'static,
+) -> Result<T, String> {
     let s = store.clone();
-    tauri::async_runtime::spawn_blocking(move || f(&s)).await.map_err(|e| e.to_string())
+    tauri::async_runtime::spawn_blocking(move || f(&s))
+        .await
+        .map_err(|e| e.to_string())
 }
 
 fn views(store: &Store, list: &[store::Session]) -> Vec<Value> {
@@ -30,7 +35,11 @@ fn views(store: &Store, list: &[store::Session]) -> Vec<Value> {
     let now = store::now_ms();
     list.iter()
         .map(|s| {
-            json!(SessionView { s, live: live.get(&s.key()).cloned(), recent: now - s.mtime < 180_000.0 })
+            json!(SessionView {
+                s,
+                live: live.get(&s.key()).cloned(),
+                recent: now - s.mtime < 180_000.0
+            })
         })
         .collect()
 }
@@ -80,13 +89,24 @@ async fn launch(store: St<'_>, source: String, id: String) -> Result<actions::La
 }
 
 #[tauri::command]
-async fn rename(store: St<'_>, source: String, id: String, title: String) -> Result<String, String> {
-    blocking(&store, move |st| actions::rename(st, &st.find(&source, &id)?, &title)).await?
+async fn rename(
+    store: St<'_>,
+    source: String,
+    id: String,
+    title: String,
+) -> Result<String, String> {
+    blocking(&store, move |st| {
+        actions::rename(st, &st.find(&source, &id)?, &title)
+    })
+    .await?
 }
 
 #[tauri::command]
 async fn trash(store: St<'_>, source: String, id: String) -> Result<(), String> {
-    blocking(&store, move |st| actions::trash(st, &st.find(&source, &id)?)).await?
+    blocking(&store, move |st| {
+        actions::trash(st, &st.find(&source, &id)?)
+    })
+    .await?
 }
 
 #[derive(Deserialize)]
@@ -100,9 +120,14 @@ async fn trash_many(store: St<'_>, items: Vec<Key>) -> Result<Value, String> {
     blocking(&store, move |st| {
         let results: Vec<Value> = items
             .iter()
-            .map(|k| match st.find(&k.source, &k.id).and_then(|s| actions::trash(st, &s)) {
-                Ok(()) => json!({ "source": k.source, "id": k.id, "ok": true }),
-                Err(e) => json!({ "source": k.source, "id": k.id, "ok": false, "error": e }),
+            .map(|k| {
+                match st
+                    .find(&k.source, &k.id)
+                    .and_then(|s| actions::trash(st, &s))
+                {
+                    Ok(()) => json!({ "source": k.source, "id": k.id, "ok": true }),
+                    Err(e) => json!({ "source": k.source, "id": k.id, "ok": false, "error": e }),
+                }
             })
             .collect();
         json!({ "results": results })
@@ -145,7 +170,9 @@ fn rescan(app: &AppHandle) {
 
 fn main() {
     tauri::Builder::default()
-        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| show_main(app)))
+        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+            show_main(app)
+        }))
         .setup(|app| {
             let data_dir = app.path().app_local_data_dir()?;
             let store = Arc::new(Store::new(data_dir));
@@ -161,7 +188,8 @@ fn main() {
             });
 
             let open = MenuItem::with_id(app, "open", "Open Session Manager", true, None::<&str>)?;
-            let rescan_item = MenuItem::with_id(app, "rescan", "Rescan sessions", true, None::<&str>)?;
+            let rescan_item =
+                MenuItem::with_id(app, "rescan", "Rescan sessions", true, None::<&str>)?;
             let sep = PredefinedMenuItem::separator(app)?;
             let quit = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
             let menu = Menu::with_items(app, &[&open, &rescan_item, &sep, &quit])?;
@@ -177,7 +205,12 @@ fn main() {
                     _ => {}
                 })
                 .on_tray_icon_event(|tray, event| {
-                    if let TrayIconEvent::Click { button: MouseButton::Left, button_state: MouseButtonState::Up, .. } = event {
+                    if let TrayIconEvent::Click {
+                        button: MouseButton::Left,
+                        button_state: MouseButtonState::Up,
+                        ..
+                    } = event
+                    {
                         show_main(tray.app_handle());
                     }
                 })

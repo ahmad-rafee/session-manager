@@ -73,7 +73,9 @@ fn str_of<'a>(v: &'a Value, k: &str) -> Option<&'a str> {
 
 fn head_has(line: &str, needles: &[&str]) -> bool {
     let h = &line.as_bytes()[..line.len().min(320)];
-    needles.iter().any(|n| h.windows(n.len()).any(|w| w == n.as_bytes()))
+    needles
+        .iter()
+        .any(|n| h.windows(n.len()).any(|w| w == n.as_bytes()))
 }
 
 /// Calls `f` for each non-empty line. Large buffers matter: files under \\wsl.localhost
@@ -81,7 +83,10 @@ fn head_has(line: &str, needles: &[&str]) -> bool {
 pub fn for_each_line(path: &Path, mut f: impl FnMut(&str)) -> io::Result<()> {
     let file = File::open(path)?;
     let mut reader: Box<dyn BufRead> = if path.extension().is_some_and(|e| e == "zst") {
-        Box::new(BufReader::with_capacity(1 << 20, zstd::stream::read::Decoder::new(file)?))
+        Box::new(BufReader::with_capacity(
+            1 << 20,
+            zstd::stream::read::Decoder::new(file)?,
+        ))
     } else {
         Box::new(BufReader::with_capacity(4 << 20, file))
     };
@@ -118,9 +123,16 @@ fn claude_skip(line: &str) -> bool {
 
 fn claude_boiler(t: &str) -> bool {
     let t = t.trim_start();
-    ["<command-", "<local-command", "<system-reminder", "<bash-", "<task-notification", "Caveat:"]
-        .iter()
-        .any(|p| t.starts_with(p))
+    [
+        "<command-",
+        "<local-command",
+        "<system-reminder",
+        "<bash-",
+        "<task-notification",
+        "Caveat:",
+    ]
+    .iter()
+    .any(|p| t.starts_with(p))
 }
 
 fn claude_user_text(msg: &Value) -> String {
@@ -142,7 +154,10 @@ fn truthy(v: &Value, k: &str) -> bool {
 
 pub fn index_claude(path: &Path) -> io::Result<Meta> {
     let mut m = Meta {
-        id: path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default(),
+        id: path
+            .file_stem()
+            .map(|s| s.to_string_lossy().into_owned())
+            .unwrap_or_default(),
         tool: "claude".into(),
         ..Default::default()
     };
@@ -152,9 +167,13 @@ pub fn index_claude(path: &Path) -> io::Result<Meta> {
         if claude_skip(line) {
             return;
         }
-        let Ok(d) = serde_json::from_str::<Value>(line) else { return };
+        let Ok(d) = serde_json::from_str::<Value>(line) else {
+            return;
+        };
         match str_of(&d, "type") {
-            Some("custom-title") => return m.custom_title = str_of(&d, "customTitle").map(String::from),
+            Some("custom-title") => {
+                return m.custom_title = str_of(&d, "customTitle").map(String::from)
+            }
             Some("ai-title") => return ai_title = str_of(&d, "aiTitle").map(String::from),
             Some("summary") => return summary = str_of(&d, "summary").map(String::from),
             _ => {}
@@ -218,7 +237,9 @@ pub fn claude_transcript(path: &Path) -> io::Result<Vec<Msg>> {
         if claude_skip(line) {
             return;
         }
-        let Ok(d) = serde_json::from_str::<Value>(line) else { return };
+        let Ok(d) = serde_json::from_str::<Value>(line) else {
+            return;
+        };
         if truthy(&d, "isSidechain") {
             return;
         }
@@ -227,7 +248,13 @@ pub fn claude_transcript(path: &Path) -> io::Result<Vec<Msg>> {
             Some("user") if !truthy(&d, "isMeta") => match d.pointer("/message/content") {
                 Some(Value::String(s)) => {
                     if !claude_boiler(s) {
-                        out.push(Msg { role: "user", ts, text: s.clone(), name: None, error: false });
+                        out.push(Msg {
+                            role: "user",
+                            ts,
+                            text: s.clone(),
+                            name: None,
+                            error: false,
+                        });
                     }
                 }
                 Some(Value::Array(blocks)) => {
@@ -236,7 +263,13 @@ pub fn claude_transcript(path: &Path) -> io::Result<Vec<Msg>> {
                             Some("text") => {
                                 let t = str_of(b, "text").unwrap_or_default();
                                 if !claude_boiler(t) {
-                                    out.push(Msg { role: "user", ts: ts.clone(), text: t.into(), name: None, error: false });
+                                    out.push(Msg {
+                                        role: "user",
+                                        ts: ts.clone(),
+                                        text: t.into(),
+                                        name: None,
+                                        error: false,
+                                    });
                                 }
                             }
                             Some("tool_result") => {
@@ -265,18 +298,35 @@ pub fn claude_transcript(path: &Path) -> io::Result<Vec<Msg>> {
                 _ => {}
             },
             Some("assistant") => {
-                for b in d.pointer("/message/content").and_then(Value::as_array).into_iter().flatten() {
+                for b in d
+                    .pointer("/message/content")
+                    .and_then(Value::as_array)
+                    .into_iter()
+                    .flatten()
+                {
                     match str_of(b, "type") {
                         Some("text") => {
                             let t = str_of(b, "text").unwrap_or_default();
                             if !t.trim().is_empty() {
-                                out.push(Msg { role: "assistant", ts: ts.clone(), text: t.into(), name: None, error: false });
+                                out.push(Msg {
+                                    role: "assistant",
+                                    ts: ts.clone(),
+                                    text: t.into(),
+                                    name: None,
+                                    error: false,
+                                });
                             }
                         }
                         Some("tool_use") => out.push(Msg {
                             role: "tool",
                             ts: ts.clone(),
-                            text: clip(&serde_json::to_string_pretty(b.get("input").unwrap_or(&Value::Null)).unwrap_or_default(), TOOL_CLIP),
+                            text: clip(
+                                &serde_json::to_string_pretty(
+                                    b.get("input").unwrap_or(&Value::Null),
+                                )
+                                .unwrap_or_default(),
+                                TOOL_CLIP,
+                            ),
                             name: str_of(b, "name").map(String::from),
                             error: false,
                         }),
@@ -304,9 +354,16 @@ const CODEX_SKIP: &[&str] = &[
 
 fn codex_boiler(t: &str) -> bool {
     let t = t.trim_start();
-    ["# AGENTS.md instructions", "<environment_context>", "<user_instructions>", "<INSTRUCTIONS>", "<turn_aborted>", "<skill>"]
-        .iter()
-        .any(|p| t.starts_with(p))
+    [
+        "# AGENTS.md instructions",
+        "<environment_context>",
+        "<user_instructions>",
+        "<INSTRUCTIONS>",
+        "<turn_aborted>",
+        "<skill>",
+    ]
+    .iter()
+    .any(|p| t.starts_with(p))
 }
 
 fn codex_text(p: &Value) -> String {
@@ -333,14 +390,22 @@ pub fn codex_id_from_name(path: &Path) -> Option<String> {
 
 pub fn is_uuid(s: &str) -> bool {
     s.len() == 36
-        && s.char_indices().all(|(i, c)| if [8, 13, 18, 23].contains(&i) { c == '-' } else { c.is_ascii_hexdigit() })
+        && s.char_indices().all(|(i, c)| {
+            if [8, 13, 18, 23].contains(&i) {
+                c == '-'
+            } else {
+                c.is_ascii_hexdigit()
+            }
+        })
 }
 
 pub fn index_codex(path: &Path) -> io::Result<Meta> {
     let mut m = Meta {
         id: codex_id_from_name(path).unwrap_or_default(),
         tool: "codex".into(),
-        archived: path.components().any(|c| c.as_os_str() == "archived_sessions"),
+        archived: path
+            .components()
+            .any(|c| c.as_os_str() == "archived_sessions"),
         ..Default::default()
     };
     let (mut users, mut assistants) = (0u32, 0u32);
@@ -348,7 +413,9 @@ pub fn index_codex(path: &Path) -> io::Result<Meta> {
         if head_has(line, CODEX_SKIP) {
             return;
         }
-        let Ok(d) = serde_json::from_str::<Value>(line) else { return };
+        let Ok(d) = serde_json::from_str::<Value>(line) else {
+            return;
+        };
         if let Some(ts) = str_of(&d, "timestamp") {
             if m.start.is_none() {
                 m.start = Some(ts.into());
@@ -363,8 +430,13 @@ pub fn index_codex(path: &Path) -> io::Result<Meta> {
                 }
                 m.cwd = str_of(p, "cwd").map(String::from);
                 m.version = str_of(p, "cli_version").map(String::from);
-                m.origin = str_of(p, "originator").or_else(|| str_of(p, "source")).map(String::from);
-                if let Some(parent) = p.pointer("/source/subagent/thread_spawn/parent_thread_id").and_then(Value::as_str) {
+                m.origin = str_of(p, "originator")
+                    .or_else(|| str_of(p, "source"))
+                    .map(String::from);
+                if let Some(parent) = p
+                    .pointer("/source/subagent/thread_spawn/parent_thread_id")
+                    .and_then(Value::as_str)
+                {
                     m.agent = true;
                     m.parent_id = Some(parent.into());
                 } else if p.pointer("/source/subagent").is_some()
@@ -375,7 +447,10 @@ pub fn index_codex(path: &Path) -> io::Result<Meta> {
                 {
                     m.agent = true;
                 }
-                m.branch = p.pointer("/git/branch").and_then(Value::as_str).map(String::from);
+                m.branch = p
+                    .pointer("/git/branch")
+                    .and_then(Value::as_str)
+                    .map(String::from);
                 if let Some(ts) = str_of(p, "timestamp") {
                     m.start = Some(ts.into());
                 }
@@ -412,7 +487,9 @@ pub fn codex_transcript(path: &Path) -> io::Result<Vec<Msg>> {
         if head_has(line, CODEX_SKIP) {
             return;
         }
-        let Ok(d) = serde_json::from_str::<Value>(line) else { return };
+        let Ok(d) = serde_json::from_str::<Value>(line) else {
+            return;
+        };
         if str_of(&d, "type") != Some("response_item") {
             return;
         }
@@ -427,14 +504,23 @@ pub fn codex_transcript(path: &Path) -> io::Result<Vec<Msg>> {
                 };
                 let t = codex_text(p);
                 if !t.trim().is_empty() && !(role == "user" && codex_boiler(&t)) {
-                    out.push(Msg { role, ts, text: t, name: None, error: false });
+                    out.push(Msg {
+                        role,
+                        ts,
+                        text: t,
+                        name: None,
+                        error: false,
+                    });
                 }
             }
             Some(kind @ ("function_call" | "custom_tool_call" | "local_shell_call")) => {
                 let text = str_of(p, "arguments")
                     .or_else(|| str_of(p, "input"))
                     .map(String::from)
-                    .unwrap_or_else(|| serde_json::to_string(p.get("action").unwrap_or(&Value::Null)).unwrap_or_default());
+                    .unwrap_or_else(|| {
+                        serde_json::to_string(p.get("action").unwrap_or(&Value::Null))
+                            .unwrap_or_default()
+                    });
                 out.push(Msg {
                     role: "tool",
                     ts,
@@ -449,7 +535,13 @@ pub fn codex_transcript(path: &Path) -> io::Result<Vec<Msg>> {
                     Some(v) => v.to_string(),
                     None => String::new(),
                 };
-                out.push(Msg { role: "tool_result", ts, text: clip(&o, TOOL_CLIP), name: None, error: false });
+                out.push(Msg {
+                    role: "tool_result",
+                    ts,
+                    text: clip(&o, TOOL_CLIP),
+                    name: None,
+                    error: false,
+                });
             }
             _ => {}
         }

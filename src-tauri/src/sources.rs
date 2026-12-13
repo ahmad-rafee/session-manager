@@ -30,7 +30,12 @@ pub fn no_window(cmd: &mut Command) -> &mut Command {
 /// `wsl.exe` prints UTF-16LE unless WSL_UTF8=1.
 fn decode_wsl_output(bytes: &[u8]) -> String {
     if bytes.len() >= 2 && bytes.iter().skip(1).step_by(2).all(|b| *b == 0) {
-        let u: Vec<u16> = bytes.chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).collect();
+        let u: Vec<u16> = bytes
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|c| u16::from_le_bytes(*c))
+            .collect();
         String::from_utf16_lossy(&u)
     } else {
         String::from_utf8_lossy(bytes).into_owned()
@@ -38,12 +43,16 @@ fn decode_wsl_output(bytes: &[u8]) -> String {
 }
 
 pub fn running_distros() -> Vec<String> {
-    let Ok(out) = no_window(Command::new("wsl.exe").args(["-l", "--running", "-q"])).output() else {
+    let Ok(out) = no_window(Command::new("wsl.exe").args(["-l", "--running", "-q"])).output()
+    else {
         return vec![];
     };
     decode_wsl_output(&out.stdout)
         .lines()
-        .map(|l| l.trim_matches(|c: char| c.is_whitespace() || c == '\0' || c == '\u{feff}').to_string())
+        .map(|l| {
+            l.trim_matches(|c: char| c.is_whitespace() || c == '\0' || c == '\u{feff}')
+                .to_string()
+        })
         .filter(|l| !l.is_empty())
         .collect()
 }
@@ -55,10 +64,13 @@ fn is_engine_distro(name: &str) -> bool {
 }
 
 pub fn distro_root(distro: &str) -> Option<PathBuf> {
-    [format!(r"\\wsl.localhost\{distro}"), format!(r"\\wsl$\{distro}")]
-        .into_iter()
-        .map(PathBuf::from)
-        .find(|p| p.is_dir())
+    [
+        format!(r"\\wsl.localhost\{distro}"),
+        format!(r"\\wsl$\{distro}"),
+    ]
+    .into_iter()
+    .map(PathBuf::from)
+    .find(|p| p.is_dir())
 }
 
 /// Linux path inside a distro → path readable from Windows.
@@ -70,7 +82,14 @@ pub fn linux_to_unc(distro_root: &Path, linux: &str) -> PathBuf {
     p
 }
 
-fn add_tool_roots(out: &mut Vec<Source>, home: &Path, env: &'static str, distro: Option<&str>, droot: Option<&Path>, user: &str) {
+fn add_tool_roots(
+    out: &mut Vec<Source>,
+    home: &Path,
+    env: &'static str,
+    distro: Option<&str>,
+    droot: Option<&Path>,
+    user: &str,
+) {
     for (tool, dir) in [("claude", ".claude"), ("codex", ".codex")] {
         let root = home.join(dir);
         if !root.is_dir() {
@@ -80,7 +99,14 @@ fn add_tool_roots(out: &mut Vec<Source>, home: &Path, env: &'static str, distro:
             Some(d) => format!("{tool}@{d}/{user}"),
             None => format!("{tool}@windows"),
         };
-        out.push(Source { key, tool, env, distro: distro.map(String::from), distro_root: droot.map(Path::to_path_buf), root });
+        out.push(Source {
+            key,
+            tool,
+            env,
+            distro: distro.map(String::from),
+            distro_root: droot.map(Path::to_path_buf),
+            root,
+        });
     }
 }
 
@@ -92,13 +118,23 @@ pub fn discover(remembered: &[String]) -> Vec<Source> {
         add_tool_roots(&mut out, &home, "windows", None, None, "");
     }
     let mut distros: Vec<String> = match std::env::var("SM_DISTROS") {
-        Ok(list) => list.split(',').map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect(),
-        Err(_) => running_distros().into_iter().chain(remembered.iter().cloned()).filter(|d| !is_engine_distro(d)).collect(),
+        Ok(list) => list
+            .split(',')
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .collect(),
+        Err(_) => running_distros()
+            .into_iter()
+            .chain(remembered.iter().cloned())
+            .filter(|d| !is_engine_distro(d))
+            .collect(),
     };
     distros.sort();
     distros.dedup();
     for d in distros {
-        let Some(droot) = distro_root(&d) else { continue };
+        let Some(droot) = distro_root(&d) else {
+            continue;
+        };
         let mut homes: Vec<(PathBuf, String)> = std::fs::read_dir(droot.join("home"))
             .into_iter()
             .flatten()
@@ -119,8 +155,16 @@ pub fn list_files(src: &Source) -> Vec<PathBuf> {
     let mut files = Vec::new();
     if src.tool == "claude" {
         // Top-level <uuid>.jsonl only; subfolders hold subagent transcripts.
-        for dir in std::fs::read_dir(src.root.join("projects")).into_iter().flatten().flatten() {
-            for f in std::fs::read_dir(dir.path()).into_iter().flatten().flatten() {
+        for dir in std::fs::read_dir(src.root.join("projects"))
+            .into_iter()
+            .flatten()
+            .flatten()
+        {
+            for f in std::fs::read_dir(dir.path())
+                .into_iter()
+                .flatten()
+                .flatten()
+            {
                 let name = f.file_name().to_string_lossy().into_owned();
                 if name.strip_suffix(".jsonl").is_some_and(is_uuid) {
                     files.push(f.path());
@@ -135,7 +179,9 @@ pub fn list_files(src: &Source) -> Vec<PathBuf> {
                     walk(&p, files);
                 } else {
                     let name = e.file_name().to_string_lossy().into_owned();
-                    if name.starts_with("rollout-") && (name.ends_with(".jsonl") || name.ends_with(".jsonl.zst")) {
+                    if name.starts_with("rollout-")
+                        && (name.ends_with(".jsonl") || name.ends_with(".jsonl.zst"))
+                    {
                         files.push(p);
                     }
                 }

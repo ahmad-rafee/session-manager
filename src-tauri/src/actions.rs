@@ -1,6 +1,6 @@
 //! Things the UI can do to a session: resume it in a terminal, rename it, trash and restore it.
 
-use crate::sources::{linux_to_unc, no_window, distro_root};
+use crate::sources::{distro_root, linux_to_unc, no_window};
 use crate::store::{now_ms, Session, SessionView, Store};
 use serde::{Deserialize, Serialize};
 use std::io::Write;
@@ -39,7 +39,8 @@ pub fn launch(s: &Session) -> Result<Launched, String> {
             .unwrap_or_else(|| "~".into());
         // `-e` runs bash directly; `wsl.exe --` would re-parse the command through another shell.
         // Windows Terminal treats ';' as a tab separator, so chain with || and && instead.
-        wt.args(["wsl.exe", "-d", &distro, "--cd", &cwd, "-e", "bash", "-lic"]).arg(format!("{cmd} || true && exec bash"));
+        wt.args(["wsl.exe", "-d", &distro, "--cd", &cwd, "-e", "bash", "-lic"])
+            .arg(format!("{cmd} || true && exec bash"));
         Some(cwd)
     } else {
         let cwd = s.meta.cwd.clone().filter(|c| Path::new(c).is_dir());
@@ -69,11 +70,19 @@ fn iso_now() -> String {
     let d = doy - (153 * mp + 2) / 5 + 1;
     let m = if mp < 10 { mp + 3 } else { mp - 9 };
     let y = yoe + era * 400 + i64::from(m <= 2);
-    format!("{y:04}-{m:02}-{d:02}T{:02}:{:02}:{:02}.{millis:03}Z", sod / 3600, sod % 3600 / 60, sod % 60)
+    format!(
+        "{y:04}-{m:02}-{d:02}T{:02}:{:02}:{:02}.{millis:03}Z",
+        sod / 3600,
+        sod % 3600 / 60,
+        sod % 60
+    )
 }
 
 fn append_line(path: &Path, value: serde_json::Value) -> Result<(), String> {
-    let mut f = std::fs::OpenOptions::new().append(true).open(path).map_err(|e| e.to_string())?;
+    let mut f = std::fs::OpenOptions::new()
+        .append(true)
+        .open(path)
+        .map_err(|e| e.to_string())?;
     writeln!(f, "{value}").map_err(|e| e.to_string())
 }
 
@@ -87,16 +96,35 @@ pub fn rename(store: &Store, s: &Session, title: &str) -> Result<String, String>
         if store.live().contains_key(&s.key()) {
             return Err("Session is running; rename it from inside Claude with /rename.".into());
         }
-        append_line(&s.file, serde_json::json!({ "type": "custom-title", "customTitle": title, "sessionId": s.meta.id }))?;
+        append_line(
+            &s.file,
+            serde_json::json!({ "type": "custom-title", "customTitle": title, "sessionId": s.meta.id }),
+        )?;
     } else {
-        let root = store.sources.read().unwrap().iter().find(|x| x.key == s.source).map(|x| x.root.clone()).ok_or("Source not found")?;
+        let root = store
+            .sources
+            .read()
+            .unwrap()
+            .iter()
+            .find(|x| x.key == s.source)
+            .map(|x| x.root.clone())
+            .ok_or("Source not found")?;
         let index = root.join("session_index.jsonl");
         if !index.exists() {
             std::fs::write(&index, "").map_err(|e| e.to_string())?;
         }
-        append_line(&index, serde_json::json!({ "id": s.meta.id, "thread_name": title, "updated_at": iso_now() }))?;
+        append_line(
+            &index,
+            serde_json::json!({ "id": s.meta.id, "thread_name": title, "updated_at": iso_now() }),
+        )?;
     }
-    for x in store.sessions.write().unwrap().iter_mut().filter(|x| x.source == s.source && x.meta.id == s.meta.id) {
+    for x in store
+        .sessions
+        .write()
+        .unwrap()
+        .iter_mut()
+        .filter(|x| x.source == s.source && x.meta.id == s.meta.id)
+    {
         x.meta.title = title.clone();
         if x.meta.tool == "claude" {
             x.meta.custom_title = Some(title.clone());
@@ -121,12 +149,19 @@ fn trash_manifest(store: &Store) -> PathBuf {
 }
 
 pub fn trash_list(store: &Store) -> Vec<TrashItem> {
-    std::fs::read(trash_manifest(store)).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
+    std::fs::read(trash_manifest(store))
+        .ok()
+        .and_then(|b| serde_json::from_slice(&b).ok())
+        .unwrap_or_default()
 }
 
 fn save_trash(store: &Store, items: &[TrashItem]) -> Result<(), String> {
     std::fs::create_dir_all(&store.data_dir).map_err(|e| e.to_string())?;
-    std::fs::write(trash_manifest(store), serde_json::to_vec_pretty(items).unwrap_or_default()).map_err(|e| e.to_string())
+    std::fs::write(
+        trash_manifest(store),
+        serde_json::to_vec_pretty(items).unwrap_or_default(),
+    )
+    .map_err(|e| e.to_string())
 }
 
 /// Rename when possible; WSL → Windows is a different volume, so copy and delete.
@@ -145,15 +180,31 @@ fn move_file(from: &Path, to: &Path) -> Result<(), String> {
 }
 
 fn safe_name(s: &str) -> String {
-    s.chars().map(|c| if c.is_ascii_alphanumeric() || "-_.".contains(c) { c } else { '_' }).collect()
+    s.chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || "-_.".contains(c) {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect()
 }
 
 pub fn trash(store: &Store, s: &Session) -> Result<(), String> {
     if store.live().contains_key(&s.key()) {
         return Err("Session is running; stop it first.".into());
     }
-    let name = s.file.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-    let dest = store.data_dir.join("trash").join(safe_name(&s.source)).join(format!("{}-{name}", now_ms() as u64));
+    let name = s
+        .file
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let dest = store
+        .data_dir
+        .join("trash")
+        .join(safe_name(&s.source))
+        .join(format!("{}-{name}", now_ms() as u64));
     move_file(&s.file, &dest)?;
     let mut items = trash_list(store);
     items.insert(
@@ -162,18 +213,30 @@ pub fn trash(store: &Store, s: &Session) -> Result<(), String> {
             trashed_at: now_ms(),
             original: s.file.to_string_lossy().into_owned(),
             stored: dest.to_string_lossy().into_owned(),
-            meta: serde_json::to_value(SessionView { s, live: None, recent: false }).unwrap_or_default(),
+            meta: serde_json::to_value(SessionView {
+                s,
+                live: None,
+                recent: false,
+            })
+            .unwrap_or_default(),
         },
     );
     save_trash(store, &items)?;
-    store.sessions.write().unwrap().retain(|x| !(x.source == s.source && x.meta.id == s.meta.id));
+    store
+        .sessions
+        .write()
+        .unwrap()
+        .retain(|x| !(x.source == s.source && x.meta.id == s.meta.id));
     store.drop_text(&s.file);
     Ok(())
 }
 
 pub fn restore(store: &Store, stored: &str) -> Result<(), String> {
     let mut items = trash_list(store);
-    let i = items.iter().position(|x| x.stored == stored).ok_or("Not in trash")?;
+    let i = items
+        .iter()
+        .position(|x| x.stored == stored)
+        .ok_or("Not in trash")?;
     let original = PathBuf::from(&items[i].original);
     if original.exists() {
         return Err("A file already exists at the original path".into());
