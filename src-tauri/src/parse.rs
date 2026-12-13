@@ -33,10 +33,13 @@ pub struct Meta {
     /// For Codex sub-agents: the session that spawned this one.
     #[serde(default)]
     pub parent_id: Option<String>,
+    /// Session this one took over from, through Switchboard's handover.
+    #[serde(default)]
+    pub handed_from: Option<String>,
 }
 
 /// Bump when Meta gains fields, so cached entries are re-read.
-pub const META_VERSION: u32 = 4;
+pub const META_VERSION: u32 = 5;
 
 /// One transcript entry as the UI shows it.
 #[derive(Serialize, Clone, Debug)]
@@ -233,6 +236,10 @@ pub fn index_claude(path: &Path) -> io::Result<(Meta, Usage)> {
         .or_else(|| m.first_prompt.clone())
         .unwrap_or_else(|| "(empty session)".into());
     m.user_msgs = users;
+    m.handed_from = m
+        .first_prompt
+        .as_deref()
+        .and_then(crate::handover::parse_marker);
     m.messages = users + assistants;
     // Sub-agents (Task tool) write their own files next to the session; their tokens count too.
     let sub = path.with_extension("").join("subagents");
@@ -507,6 +514,10 @@ pub fn index_codex(path: &Path) -> io::Result<(Meta, Usage)> {
         }
     })?;
     m.user_msgs = users;
+    m.handed_from = m
+        .first_prompt
+        .as_deref()
+        .and_then(crate::handover::parse_marker);
     m.messages = users + assistants;
     Ok((m, acc.finish()))
 }

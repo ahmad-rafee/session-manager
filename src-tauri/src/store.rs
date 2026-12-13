@@ -431,6 +431,21 @@ impl Store {
             cache.insert(k, c);
             list.push(s);
         }
+        // A handed-over session opens with Switchboard's long prompt; name it after the original.
+        let originals: HashMap<String, String> = list
+            .iter()
+            .map(|s| (s.meta.id.clone(), s.meta.title.clone()))
+            .collect();
+        for s in list.iter_mut() {
+            let from = s.meta.handed_from.as_ref().and_then(|id| originals.get(id));
+            if let (Some(orig), None) = (from, &s.meta.custom_title) {
+                if s.meta.title.starts_with(crate::handover::MARKER)
+                    || s.meta.title == "(empty session)"
+                {
+                    s.meta.title = format!("{orig} (continued)");
+                }
+            }
+        }
         list.sort_by(|a, b| b.mtime.total_cmp(&a.mtime));
         write_json(&self.path("index-cache.json"), &cache);
         *self.meta_cache.lock().unwrap() = cache;

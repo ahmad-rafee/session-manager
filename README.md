@@ -26,6 +26,11 @@ Switchboard is a small Rust ([Tauri 2](https://tauri.app)) app. It reads the ses
   - **Breakdown:** shows which projects and sessions used your tokens, how much went to agent tasks, and a 28-day chart.
 - **Live status:** running Claude sessions show as busy or idle.
 - **Resume in one click:** opens Windows Terminal in the session's folder, in the right distro, and runs `claude --resume <id>` or `codex resume <id>`.
+- **Hand over between Claude Code and Codex:** when one hits its limit, or you want a second opinion, one click passes the conversation to the other.
+  - Switchboard writes the conversation as clean Markdown to `~/.cache/switchboard/`. Tool calls are shortened to one line, so the file is a few percent of the raw session's size.
+  - It then opens the other CLI in the same folder and distro, asking it to read the file, check the repo, and carry on.
+  - You can add a note for the next agent.
+  - The two sessions are linked in the list: "Handed over from" and "Continued in".
 - **Rename:** each title is written where its CLI reads titles, so `claude` and `codex` show the new name too.
 - **Trash with undo:** trash sessions one at a time or in bulk, then restore them or delete them for good. Running sessions are protected.
 - **Lives in the tray:** closing the window keeps the app running, and the list refreshes every minute.

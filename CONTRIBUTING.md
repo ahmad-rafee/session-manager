@@ -31,6 +31,7 @@ src-tauri/src/projects.rs  finds the project (git root) for each session folder
 src-tauri/src/usage.rs     token usage in 5-minute buckets, Codex limits, Claude window estimate
 src-tauri/src/store.rs     index, caches, full-text search, live status
 src-tauri/src/actions.rs   resume, rename, trash
+src-tauri/src/handover.rs  hand a session to the other CLI: Markdown export, launch, link marker
 ui/index.html              the whole interface: plain HTML, CSS and JS, with no build step
 ```
 

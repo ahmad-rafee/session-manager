@@ -53,6 +53,8 @@
   .fold:hover { background: #16171a; color: var(--text); }
   .row.child { padding-left: 34px; background: #141518; }
   .tag.agent { color: #b9a3ff; border-color: #3d3360; }
+  .tag.handover { color: #8fd0c2; border-color: #2c4f48; }
+  .kv button.link { background: none; border: 0; padding: 0; color: var(--text); text-decoration: underline; text-decoration-color: var(--faint); cursor: pointer; }
   .group { position: sticky; top: 0; z-index: 1; background: var(--bg); padding: 8px 16px 4px; font-size: 12px; color: var(--faint); border-bottom: 1px solid var(--line); }
   .row { display: grid; grid-template-columns: 20px 1fr; gap: 10px; padding: 9px 16px; border-bottom: 1px solid #1d1e21; cursor: pointer; align-items: start; }
   .row .open { display: grid; grid-template-columns: 1fr auto; gap: 10px; align-items: start; min-width: 0; width: 100%; padding: 0; border: 0; background: none; text-align: left; cursor: pointer; }
@@ -201,6 +203,15 @@
     <div class="df"><button type="button" data-close>Cancel</button><button value="ok" class="primary">Save</button></div>
   </form>
 </dialog>
+<dialog id="handoverDlg" aria-labelledby="handoverTitle">
+  <form method="dialog">
+    <div class="dh"><b id="handoverTitle">Hand over</b></div>
+    <div class="db"><p id="handoverText" style="margin:2px 0 12px"></p>
+      <label for="handoverNote" style="color:var(--muted);font-size:12.5px">Note for the next agent (optional)</label>
+      <textarea id="handoverNote" rows="3" maxlength="500" style="width:100%;margin-top:4px;background:var(--bg);color:var(--text);border:1px solid var(--line);border-radius:6px;padding:6px 8px;font:inherit;resize:vertical" placeholder="e.g. Claude hit its limit; finish the migration and run the tests"></textarea></div>
+    <div class="df"><button type="button" data-close>Cancel</button><button value="ok" class="primary">Hand over</button></div>
+  </form>
+</dialog>
 <dialog id="confirmDlg" aria-labelledby="confirmText">
   <form method="dialog">
     <div class="db"><p id="confirmText" style="margin:4px 0"></p></div>
@@ -220,7 +231,7 @@ const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': 
 
 // Every action is a command implemented in Rust (src-tauri/src/main.rs).
 const call = (cmd, args) => window.__TAURI__.core.invoke(cmd, args).catch(e => { throw new Error(String(e)); });
-function toast(m) { const t = $('#toast'); t.textContent = m; t.classList.add('on'); clearTimeout(t._h); t._h = setTimeout(() => t.classList.remove('on'), 2400); }
+function toast(m) { const t = $('#toast'); t.textContent = m; t.classList.add('on'); clearTimeout(t._h); t._h = setTimeout(() => t.classList.remove('on'), Math.max(2400, m.length * 45)); }
 
 function ago(ms) {
   const s = (Date.now() - ms) / 1000;
@@ -489,6 +500,7 @@ function rowHtml(s, terms, inProject, child) {
           <span class="tag ${s.tool}">${s.tool === 'claude' ? 'Claude' : 'Codex'}</span>
           <span class="tag" title="${esc(s.distro || '')}">${s.env === 'wsl' ? 'WSL' : 'Windows'}</span>
           ${s.agent ? `<span class="tag agent" title="Started by ${esc(startedBy(s))}">agent</span>` : ''}
+          ${s.handedFrom ? `<span class="tag handover" title="Took over from another session">↪ handover</span>` : ''}
           ${s.live ? `<span class="tag live" title="pid ${s.live.pid}">${esc(s.live.status || 'running')}</span>` : s.recent ? '<span class="tag recent">active</span>' : ''}
           ${s.archived ? '<span class="tag">archived</span>' : ''}${s.remote ? '<span class="tag">desktop · ssh</span>' : ''}
           ${where ? `<span class="path" title="${esc(s.cwd)}">${esc(where)}</span>` : ''}
@@ -563,6 +575,35 @@ function updateBulk() {
   $('#bulkCount').textContent = `${n} selected`;
 }
 
+// ---------- handover ----------
+const toolLabel = t => t === 'claude' ? 'Claude Code' : 'Codex';
+function handoverLinks(s) {
+  const link = x => `<button class="link" data-goto="${esc(key(x))}">${esc(x.title)}</button> <span class="tag ${x.tool}">${x.tool === 'claude' ? 'Claude' : 'Codex'}</span>`;
+  const from = s.handedFrom && state.byId.get(s.handedFrom);
+  const to = state.sessions.filter(x => x.handedFrom === s.id).sort((a, b) => a.mtime - b.mtime);
+  let html = '';
+  if (s.handedFrom) html += `<dt>Handed over from</dt><dd>${from ? link(from) : esc(s.handedFrom)}</dd>`;
+  if (to.length) html += `<dt>Continued in</dt><dd>${to.map(link).join(' · ')}</dd>`;
+  return html;
+}
+function askHandover(s) {
+  const target = s.tool === 'claude' ? 'codex' : 'claude', dlg = $('#handoverDlg');
+  $('#handoverTitle').textContent = `Hand over to ${toolLabel(target)}`;
+  $('#handoverText').innerHTML = `Switchboard saves this conversation as a clean Markdown file and opens <b>${toolLabel(target)}</b> in <span class="mono">${esc(s.cwd || '~')}</span>${s.env === 'wsl' ? ' (' + esc(s.distro) + ')' : ''}, asking it to read the file, check the repo, and continue.`
+    + (s.live ? `<br><br><b>This session is still running.</b> Stop it first if both agents shouldn't edit the same files at once.` : '');
+  $('#handoverNote').value = '';
+  dlg.returnValue = '';
+  dlg.onclose = async () => {
+    if (dlg.returnValue !== 'ok') return;
+    try {
+      const r = await call('handover', { source: s.source, id: s.id, note: $('#handoverNote').value });
+      toast(`Opened ${toolLabel(r.target)}. Transcript (${Math.round(r.chars / 1000)}k characters): ${r.transcript}`);
+    } catch (e) { toast(e.message); }
+  };
+  dlg.showModal();
+  $('#handoverNote').focus();
+}
+
 async function openSession(k) {
   state.sel = k;
   document.querySelectorAll('.row').forEach(r => {
@@ -586,12 +627,14 @@ async function openSession(k) {
         <dt>Project</dt><dd>${esc(s.project.name)}${s.project.path && s.project.path !== s.cwd ? ` · ${esc(s.project.path)}` : ''}</dd>
         <dt>Folder</dt><dd>${esc(s.cwd || '-')}</dd>
         ${s.agent ? `<dt>Started by</dt><dd>${esc(startedBy(s))}</dd>` : ''}
+        ${handoverLinks(s)}
         <dt>Session</dt><dd>${esc(s.id)}</dd>
         <dt>Where</dt><dd>${s.env === 'wsl' ? 'WSL · ' + esc(s.distro || '') : 'Windows'}${s.branch ? ' · branch ' + esc(s.branch) : ''}${s.version ? ' · v' + esc(s.version) : ''}${s.live ? ` · running, pid ${s.live.pid}` : ''}</dd>
         <dt>Active</dt><dd>${s.start ? new Date(s.start).toLocaleString() : '-'} → ${new Date(s.mtime).toLocaleString()}</dd>
       </dl>
       <div class="actions">
         ${s.remote ? '<span class="tag">Desktop app session over SSH: resume it from the Claude desktop app</span><span class="cmd" style="display:none"><button id="aCopy"></button></span><button id="aLaunch" style="display:none"></button>' : `<button class="primary" id="aLaunch" ${s.live ? 'disabled title="Already running"' : ''}>Resume in terminal</button>
+        <button id="aHandover" title="Open ${s.tool === 'claude' ? 'Codex' : 'Claude Code'} in the same folder and have it continue from this conversation">Hand over to ${s.tool === 'claude' ? 'Codex' : 'Claude'}</button>
         <span class="cmd"><code>${esc(cdCmd)}</code><button id="aCopy">Copy</button></span>`}
         <button id="aRename">Rename</button>
         <button class="danger" id="aTrash" ${s.live ? 'disabled title="Stop the session first"' : ''}>Move to trash</button>
@@ -609,6 +652,8 @@ async function openSession(k) {
     try { const r = await call('launch', { source, id }); toast(`Opened Windows Terminal: ${r.cmd}`); }
     catch (e) { toast(e.message); }
   };
+  if ($('#aHandover')) $('#aHandover').onclick = () => askHandover(s);
+  d.querySelectorAll('[data-goto]').forEach(b => b.onclick = () => openSession(b.dataset.goto));
   $('#aRename').onclick = async () => {
     const t = await askTitle(s.title); if (!t) return;
     try { await call('rename', { source, id, title: t }); toast('Renamed'); await load(); openSession(k); }

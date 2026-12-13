@@ -3,6 +3,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod actions;
+mod handover;
 mod parse;
 mod projects;
 mod sources;
@@ -95,6 +96,19 @@ async fn transcript(store: St<'_>, source: String, id: String) -> Result<Value, 
 #[tauri::command]
 async fn launch(store: St<'_>, source: String, id: String) -> Result<actions::Launched, String> {
     blocking(&store, move |st| actions::launch(&st.find(&source, &id)?)).await?
+}
+
+#[tauri::command]
+async fn handover(
+    store: St<'_>,
+    source: String,
+    id: String,
+    note: String,
+) -> Result<handover::HandedOver, String> {
+    blocking(&store, move |st| {
+        handover::handover(st, &st.find(&source, &id)?, &note)
+    })
+    .await?
 }
 
 #[tauri::command]
@@ -256,6 +270,7 @@ fn main() {
             usage,
             transcript,
             launch,
+            handover,
             rename,
             trash,
             trash_many,
