@@ -1,13 +1,13 @@
 [package]
-name = "session-manager"
+name = "switchboard"
 version = "1.0.0"
 description = "Desktop app to browse, search, resume and clean up Claude Code and Codex sessions on Windows and WSL"
 edition = "2021"
 license = "MIT"
-repository = "https://github.com/ahmad-rafee/session-manager"
+repository = "https://github.com/ahmad-rafee/switchboard"
 
 [[bin]]
-name = "SessionManager"
+name = "Switchboard"
 path = "src/main.rs"
 
 [build-dependencies]

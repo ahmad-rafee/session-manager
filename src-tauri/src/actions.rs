@@ -149,10 +149,24 @@ fn trash_manifest(store: &Store) -> PathBuf {
 }
 
 pub fn trash_list(store: &Store) -> Vec<TrashItem> {
-    std::fs::read(trash_manifest(store))
+    let mut items: Vec<TrashItem> = std::fs::read(trash_manifest(store))
         .ok()
         .and_then(|b| serde_json::from_slice(&b).ok())
-        .unwrap_or_default()
+        .unwrap_or_default();
+    // Items trashed before the rename point into the old data folder, which has since moved.
+    for it in &mut items {
+        if let Some(i) = it.stored.find("local.sessionmanager.desktop") {
+            let moved = format!(
+                "{}local.switchboard.desktop{}",
+                &it.stored[..i],
+                &it.stored[i + "local.sessionmanager.desktop".len()..]
+            );
+            if !Path::new(&it.stored).exists() && Path::new(&moved).exists() {
+                it.stored = moved;
+            }
+        }
+    }
+    items
 }
 
 fn save_trash(store: &Store, items: &[TrashItem]) -> Result<(), String> {

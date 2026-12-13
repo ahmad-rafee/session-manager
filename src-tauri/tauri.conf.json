@@ -1,8 +1,8 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "Session Manager",
+  "productName": "Switchboard",
   "version": "1.0.0",
-  "identifier": "local.sessionmanager.desktop",
+  "identifier": "local.switchboard.desktop",
   "build": {
     "frontendDist": "../ui"
   },
@@ -11,7 +11,7 @@
     "windows": [
       {
         "label": "main",
-        "title": "Session Manager",
+        "title": "Switchboard",
         "url": "index.html",
         "width": 1400,
         "height": 900,

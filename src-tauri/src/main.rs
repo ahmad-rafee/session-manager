@@ -1,4 +1,4 @@
-// Session Manager: browse, search, resume and clean up Claude Code and Codex sessions
+// Switchboard: browse, search, resume and clean up Claude Code and Codex sessions
 // stored on Windows and in WSL distros.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
@@ -177,7 +177,23 @@ fn rescan(app: &AppHandle) {
     std::thread::spawn(move || st.build_index());
 }
 
+/// Versions before the rename kept their data (caches, trash, settings, window state) in
+/// `local.sessionmanager.desktop`. Move it to the new folder once, before anything opens it.
+fn migrate_old_data_dir() {
+    let Some(base) = std::env::var_os("LOCALAPPDATA").map(std::path::PathBuf::from) else {
+        return;
+    };
+    let (old, new) = (
+        base.join("local.sessionmanager.desktop"),
+        base.join("local.switchboard.desktop"),
+    );
+    if old.is_dir() && !new.exists() {
+        let _ = std::fs::rename(&old, &new);
+    }
+}
+
 fn main() {
+    migrate_old_data_dir();
     tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
             show_main(app)
@@ -196,7 +212,7 @@ fn main() {
                 }
             });
 
-            let open = MenuItem::with_id(app, "open", "Open Session Manager", true, None::<&str>)?;
+            let open = MenuItem::with_id(app, "open", "Open Switchboard", true, None::<&str>)?;
             let rescan_item =
                 MenuItem::with_id(app, "rescan", "Rescan sessions", true, None::<&str>)?;
             let sep = PredefinedMenuItem::separator(app)?;
@@ -204,7 +220,7 @@ fn main() {
             let menu = Menu::with_items(app, &[&open, &rescan_item, &sep, &quit])?;
             TrayIconBuilder::with_id("main")
                 .icon(app.default_window_icon().unwrap().clone())
-                .tooltip("Session Manager")
+                .tooltip("Switchboard")
                 .menu(&menu)
                 .show_menu_on_left_click(false)
                 .on_menu_event(|app, event| match event.id.as_ref() {
@@ -248,5 +264,5 @@ fn main() {
             trash_purge
         ])
         .run(tauri::generate_context!())
-        .expect("failed to start Session Manager");
+        .expect("failed to start Switchboard");
 }

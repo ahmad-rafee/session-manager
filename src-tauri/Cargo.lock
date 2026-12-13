@@ -2777,20 +2777,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "session-manager"
-version = "1.0.0"
-dependencies = [
- "rayon",
- "serde",
- "serde_json",
- "tauri",
- "tauri-build",
- "tauri-plugin-single-instance",
- "windows-sys 0.59.0",
- "zstd",
-]
-
-[[package]]
 name = "sha2"
 version = "0.11.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2928,6 +2914,20 @@ dependencies = [
  "base64 0.21.7",
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "switchboard"
+version = "1.0.0"
+dependencies = [
+ "rayon",
+ "serde",
+ "serde_json",
+ "tauri",
+ "tauri-build",
+ "tauri-plugin-single-instance",
+ "windows-sys 0.59.0",
+ "zstd",
 ]
 
 [[package]]

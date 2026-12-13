@@ -5,9 +5,9 @@ set -euo pipefail
 cd "$(dirname "$0")/src-tauri"
 source "$HOME/.cargo/env"
 cargo build --release
-DEST="$(wslpath "$(cmd.exe /c 'echo %LOCALAPPDATA%' 2>/dev/null | tr -d '\r')")/Programs/SessionManager"
+DEST="$(wslpath "$(cmd.exe /c 'echo %LOCALAPPDATA%' 2>/dev/null | tr -d '\r')")/Programs/Switchboard"
 mkdir -p "$DEST"
-taskkill.exe /IM SessionManager.exe /F >/dev/null 2>&1 || true
+taskkill.exe /IM Switchboard.exe /F >/dev/null 2>&1 || true
 sleep 1
-cp target/x86_64-pc-windows-gnu/release/SessionManager.exe target/x86_64-pc-windows-gnu/release/WebView2Loader.dll "$DEST/"
+cp target/x86_64-pc-windows-gnu/release/Switchboard.exe target/x86_64-pc-windows-gnu/release/WebView2Loader.dll "$DEST/"
 echo "Installed to $DEST"

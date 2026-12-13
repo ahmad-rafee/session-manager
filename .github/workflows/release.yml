@@ -71,11 +71,11 @@ jobs:
         id: package
         run: |
           $v = '${{ steps.version.outputs.version }}'
-          $name = "SessionManager-$v-windows-x64"
+          $name = "Switchboard-$v-windows-x64"
           $out = "dist/$name"
           $bin = "src-tauri/target/x86_64-pc-windows-msvc/release"
           New-Item -ItemType Directory -Force $out | Out-Null
-          Copy-Item "$bin/SessionManager.exe" $out
+          Copy-Item "$bin/Switchboard.exe" $out
           if (Test-Path "$bin/WebView2Loader.dll") { Copy-Item "$bin/WebView2Loader.dll" $out }
           Copy-Item README.md $out
           Compress-Archive -Path "$out/*" -DestinationPath "dist/$name.zip"

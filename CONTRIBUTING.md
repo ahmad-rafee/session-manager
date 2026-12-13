@@ -1,4 +1,4 @@
-# Contributing to Session Manager
+# Contributing to Switchboard
 
 Thanks for helping. Bug reports, ideas, docs fixes and code are all welcome. This guide explains how to get set up and what makes a change easy to merge.
 
@@ -15,11 +15,11 @@ You need Rust stable (`rustup`) and Windows 10 or 11. There are two ways to buil
 | Where you work | Toolchain | Build and run |
 |---|---|---|
 | Windows | MSVC (Visual Studio Build Tools, "Desktop development with C++") | `cd src-tauri` then `cargo run --target x86_64-pc-windows-msvc` |
-| WSL | MinGW cross-compile: `sudo apt install gcc-mingw-w64-x86-64`, `rustup target add x86_64-pc-windows-gnu` | `./build.sh`, then start `%LOCALAPPDATA%\Programs\SessionManager\SessionManager.exe` |
+| WSL | MinGW cross-compile: `sudo apt install gcc-mingw-w64-x86-64`, `rustup target add x86_64-pc-windows-gnu` | `./build.sh`, then start `%LOCALAPPDATA%\Programs\Switchboard\Switchboard.exe` |
 
 `src-tauri/.cargo/config.toml` makes `x86_64-pc-windows-gnu` the default target, so `build.sh` works from WSL. On Windows, always pass `--target x86_64-pc-windows-msvc`.
 
-The app keeps its caches in `%LOCALAPPDATA%\local.sessionmanager.desktop`. If you change what gets indexed, delete `index-cache.json` and `text-cache.json` there, or bump `META_VERSION` in `parse.rs`, so old caches are re-read.
+The app keeps its caches in `%LOCALAPPDATA%\local.switchboard.desktop`. If you change what gets indexed, delete `index-cache.json` and `text-cache.json` there, or bump `META_VERSION` in `parse.rs`, so old caches are re-read.
 
 ## How the code is laid out
 

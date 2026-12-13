@@ -1,13 +1,13 @@
-# Session Manager
+# Switchboard
 
 **One window for every Claude Code and Codex session on your Windows PC, including the ones inside WSL.**
 
 Search everything you and the assistant ever wrote, see which sessions are still running, and resume one in the right terminal, distro and folder with a single click. Rename sessions so both CLIs show the new title, and clean up the ones you don't need.
 
-Session Manager is a small Rust ([Tauri 2](https://tauri.app)) app. It reads the session files Claude Code and Codex already write. There are no accounts and no telemetry, and nothing you wrote is sent anywhere.
+Switchboard is a small Rust ([Tauri 2](https://tauri.app)) app. It reads the session files Claude Code and Codex already write. There are no accounts and no telemetry, and nothing you wrote is sent anywhere.
 
 > [!NOTE]
-> Session Manager is an independent project. Anthropic and OpenAI are not involved in making it and do not endorse it.
+> Switchboard is an independent project. Anthropic and OpenAI are not involved in making it and do not endorse it.
 
 ## Features
 
@@ -32,9 +32,9 @@ Session Manager is a small Rust ([Tauri 2](https://tauri.app)) app. It reads the
 
 ## Install
 
-1. Download `SessionManager-<version>-windows-x64.zip` from [Releases](../../releases/latest).
-2. Unzip it anywhere, for example `%LOCALAPPDATA%\Programs\SessionManager`.
-3. Run `SessionManager.exe`.
+1. Download `Switchboard-<version>-windows-x64.zip` from [Releases](../../releases/latest).
+2. Unzip it anywhere, for example `%LOCALAPPDATA%\Programs\Switchboard`.
+3. Run `Switchboard.exe`.
 
 You need Windows 10 or 11 with the WebView2 runtime, which is built into current Windows. To resume sessions you need [Windows Terminal](https://aka.ms/terminal), plus `claude` or `codex` installed wherever the session ran.
 
@@ -42,7 +42,7 @@ The app isn't code-signed yet, so the first time you run it Windows SmartScreen 
 
 ## How it works
 
-Session Manager only reads the files below, except when you rename or trash a session:
+Switchboard only reads the files below, except when you rename or trash a session:
 
 | Tool | On Windows | In WSL, read from `\\wsl.localhost\<distro>` |
 |---|---|---|
@@ -50,7 +50,7 @@ Session Manager only reads the files below, except when you rename or trash a se
 | Codex | `%USERPROFILE%\.codex\sessions\**`, `archived_sessions\*.jsonl.zst` | `~/.codex/sessions/**`, `archived_sessions/` |
 
 - **WSL distros:** the app scans the distros that are running, plus any distro where it found sessions before. It never starts a distro. Docker, Podman and Rancher VMs are skipped. To choose the distros yourself, set `SM_DISTROS`, for example `SM_DISTROS=Ubuntu-22.04,Debian`.
-- **Speed:** the session index and the search text are cached in `%LOCALAPPDATA%\local.sessionmanager.desktop`. Only files that changed are read again.
+- **Speed:** the session index and the search text are cached in `%LOCALAPPDATA%\local.switchboard.desktop`. Only files that changed are read again.
 - **Writes:**
   - Renaming a Claude session appends a `custom-title` record to its file. Renaming a Codex session appends a line to `~/.codex/session_index.jsonl`.
   - Trashing moves the session file into the app's data folder, and Restore moves it back.
@@ -65,7 +65,7 @@ You need Rust stable. The UI is one page, [`ui/index.html`](ui/index.html), with
 ```powershell
 cd src-tauri
 cargo build --release --target x86_64-pc-windows-msvc
-# → target\x86_64-pc-windows-msvc\release\SessionManager.exe
+# → target\x86_64-pc-windows-msvc\release\Switchboard.exe
 ```
 
 **From WSL**, by cross-compiling with MinGW:
@@ -73,7 +73,7 @@ cargo build --release --target x86_64-pc-windows-msvc
 ```bash
 sudo apt install gcc-mingw-w64-x86-64
 rustup target add x86_64-pc-windows-gnu
-./build.sh   # builds, then installs to %LOCALAPPDATA%\Programs\SessionManager
+./build.sh   # builds, then installs to %LOCALAPPDATA%\Programs\Switchboard
 ```
 
 The GNU build needs `WebView2Loader.dll` next to the exe. `build.sh` copies it there.
