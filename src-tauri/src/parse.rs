@@ -24,7 +24,17 @@ pub struct Meta {
     pub messages: u32,
     pub user_msgs: u32,
     pub archived: bool,
+    /// Started by another program or agent (codex exec, Codex sub-agents, Claude SDK runs),
+    /// not typed by you.
+    #[serde(default)]
+    pub agent: bool,
+    /// For Codex sub-agents: the session that spawned this one.
+    #[serde(default)]
+    pub parent_id: Option<String>,
 }
+
+/// Bump when Meta gains fields, so cached entries are re-read.
+pub const META_VERSION: u32 = 3;
 
 /// One transcript entry as the UI shows it.
 #[derive(Serialize, Clone, Debug)]
@@ -163,6 +173,9 @@ pub fn index_claude(path: &Path) -> io::Result<Meta> {
         }
         if let Some(v) = str_of(&d, "version") {
             m.version = Some(v.into());
+        }
+        if str_of(&d, "entrypoint").is_some_and(|e| e.starts_with("sdk")) {
+            m.agent = true;
         }
         let side = truthy(&d, "isSidechain");
         match str_of(&d, "type") {
@@ -351,6 +364,17 @@ pub fn index_codex(path: &Path) -> io::Result<Meta> {
                 m.cwd = str_of(p, "cwd").map(String::from);
                 m.version = str_of(p, "cli_version").map(String::from);
                 m.origin = str_of(p, "originator").or_else(|| str_of(p, "source")).map(String::from);
+                if let Some(parent) = p.pointer("/source/subagent/thread_spawn/parent_thread_id").and_then(Value::as_str) {
+                    m.agent = true;
+                    m.parent_id = Some(parent.into());
+                } else if p.pointer("/source/subagent").is_some()
+                    // Codex's own apps all call themselves codex*; anything else (codex_exec,
+                    // "Claude Code" via the Codex plugin) is another program driving it.
+                    || str_of(p, "originator").is_some_and(|o| o == "codex_exec" || !o.to_ascii_lowercase().starts_with("codex"))
+                    || str_of(p, "source") == Some("exec")
+                {
+                    m.agent = true;
+                }
                 m.branch = p.pointer("/git/branch").and_then(Value::as_str).map(String::from);
                 if let Some(ts) = str_of(p, "timestamp") {
                     m.start = Some(ts.into());

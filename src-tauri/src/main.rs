@@ -4,6 +4,7 @@
 
 mod actions;
 mod parse;
+mod projects;
 mod sources;
 mod store;
 

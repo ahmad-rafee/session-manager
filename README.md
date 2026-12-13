@@ -15,7 +15,12 @@ It's a single Rust ([Tauri](https://tauri.app)) executable. It reads the session
   - Use `"quotes"` for phrases. All terms must match.
   - Results show a highlighted snippet and a match count. "Most matches" sorts by relevance.
   - An opened transcript jumps to the first match, and ▲ / ▼ step through the rest.
-- **Filters:** by tool, by Windows or WSL, by folder, running only, and hide empty.
+- **Projects:** sessions are grouped by project, meaning the git repo around their folder.
+  - Worktrees (`.claude/worktrees/…`, `.codex/worktrees/…`), subfolders and `/mnt/c/…` copies of Windows folders join their repo.
+  - Groups open and close with a click, and the app remembers your choice. Groups active in the last 3 days start open.
+  - You can also group by day, or turn grouping off.
+- **Agent tasks:** sessions started by a program rather than by you are folded into one "N agent tasks" row per project. These are `codex exec` runs, Codex sub-agents, Codex driven by Claude Code's plugin, and Claude SDK runs. You can also show them inline, show only them, or hide them.
+- **Filters:** by tool, by Windows or WSL, by project, running only, and hide empty.
 - **Live status:** running Claude sessions show as busy or idle, with their process id.
 - **Transcript view:** shows your messages and the replies. Tool calls are folded away unless you turn them on.
 - **Resume:** one click opens Windows Terminal in the session's folder and runs `claude --resume <id>` or `codex resume <id>`. It uses the right WSL distro or Windows, and you can also copy the command.
@@ -44,6 +49,7 @@ src-tauri/src/main.rs      window, tray, commands the UI calls
 src-tauri/src/sources.rs   finds .claude / .codex folders on Windows and in WSL
 src-tauri/src/parse.rs     reads Claude and Codex JSONL (and .jsonl.zst)
 src-tauri/src/store.rs     index, caches, full-text search, live status
+src-tauri/src/projects.rs  finds the project (git root) for each session folder
 src-tauri/src/actions.rs   resume, rename, trash
 ui/index.html              the interface
 ```

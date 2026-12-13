@@ -1,6 +1,7 @@
 //! In-memory session index, on-disk caches, full-text search and live status.
 
 use crate::parse::{self, Meta};
+use crate::projects::{self, Project};
 use crate::sources::{self, Source};
 use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
@@ -24,6 +25,7 @@ pub struct Session {
     pub remote: bool,
     pub size: u64,
     pub mtime: f64,
+    pub project: Project,
     #[serde(skip)]
     pub file: PathBuf,
 }
@@ -66,6 +68,8 @@ pub struct Progress {
 struct CachedMeta {
     sig: String,
     meta: Meta,
+    #[serde(default)]
+    v: u32,
 }
 
 #[derive(Serialize, Deserialize, Default)]
@@ -110,6 +114,8 @@ pub struct Store {
     building: AtomicBool,
     text_building: AtomicBool,
     live_cache: Mutex<Option<(Instant, HashMap<String, Live>)>>,
+    /// (distro, cwd) → project. Repos rarely move, so this lives as long as the app.
+    project_cache: Mutex<HashMap<(Option<String>, Option<String>), Project>>,
 }
 
 pub fn now_ms() -> f64 {
@@ -229,6 +235,7 @@ impl Store {
             building: AtomicBool::new(false),
             text_building: AtomicBool::new(false),
             live_cache: Mutex::new(None),
+            project_cache: Mutex::new(HashMap::new()),
         }
     }
 
@@ -281,7 +288,7 @@ impl Store {
                     let sig = format!("{size}:{mtime}");
                     let key = f.to_string_lossy().into_owned();
                     let meta = match old.get(&key) {
-                        Some(c) if c.sig == sig => c.meta.clone(),
+                        Some(c) if c.sig == sig && c.v == parse::META_VERSION => c.meta.clone(),
                         _ if src.tool == "claude" => parse::index_claude(f).ok()?,
                         _ => parse::index_codex(f).ok()?,
                     };
@@ -295,9 +302,10 @@ impl Store {
                         remote,
                         size,
                         mtime,
+                        project: Project::default(),
                         file: f.clone(),
                     };
-                    Some((key, CachedMeta { sig, meta }, session))
+                    Some((key, CachedMeta { sig, meta, v: parse::META_VERSION }, session))
                 })();
                 let n = done.fetch_add(1, Ordering::Relaxed) + 1;
                 if n % 25 == 0 {
@@ -321,9 +329,30 @@ impl Store {
             titles.insert(s.key.clone(), map);
         }
 
+        // Projects: one git-root lookup per distinct folder, in parallel (each is a few stats over 9P).
+        let roots: HashMap<String, Option<PathBuf>> = srcs.iter().map(|s| (s.key.clone(), s.distro_root.clone())).collect();
+        let wanted: HashSet<(Option<String>, Option<String>, String)> =
+            results.iter().map(|(_, _, s)| (s.distro.clone(), s.meta.cwd.clone(), s.source.clone())).collect();
+        let missing: Vec<_> = {
+            let pc = self.project_cache.lock().unwrap();
+            wanted.into_iter().filter(|(d, c, _)| !pc.contains_key(&(d.clone(), c.clone()))).collect()
+        };
+        let found: Vec<_> = missing
+            .par_iter()
+            .map(|(d, c, src)| ((d.clone(), c.clone()), projects::detect(c.as_deref(), roots.get(src).and_then(|r| r.as_deref()))))
+            .collect();
+        let pc = {
+            let mut pc = self.project_cache.lock().unwrap();
+            pc.extend(found);
+            let mut pc = pc.clone();
+            projects::adopt_orphans(&mut pc);
+            pc
+        };
+
         let mut cache = HashMap::with_capacity(results.len());
         let mut list = Vec::with_capacity(results.len());
         for (k, c, mut s) in results {
+            s.project = pc.get(&(s.distro.clone(), s.meta.cwd.clone())).cloned().unwrap_or_default();
             if s.meta.tool == "codex" {
                 s.meta.title = titles
                     .get(&s.source)

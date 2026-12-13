@@ -43,6 +43,16 @@
 
   main { flex: 1; display: grid; grid-template-columns: minmax(380px, 44%) 1fr; min-height: 0; }
   #list { overflow-y: auto; border-right: 1px solid var(--line); }
+  .ghead { position: sticky; top: 0; z-index: 1; display: flex; gap: 8px; align-items: baseline; width: 100%; text-align: left; padding: 8px 16px; background: var(--panel); border: 0; border-bottom: 1px solid var(--line); border-radius: 0; cursor: pointer; }
+  .ghead:hover { background: #1c1d21; }
+  .ghead .chev { width: 12px; color: var(--muted); flex: none; }
+  .ghead .gname { font-weight: 600; white-space: nowrap; }
+  .ghead .gpath { color: var(--faint); font-family: var(--mono); font-size: 11.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; min-width: 0; }
+  .ghead .gcount, .ghead .gwhen { color: var(--muted); font-size: 12px; white-space: nowrap; }
+  .fold { display: block; width: 100%; text-align: left; padding: 6px 16px 6px 46px; background: none; border: 0; border-bottom: 1px solid #1d1e21; border-radius: 0; color: var(--muted); font-size: 12.5px; cursor: pointer; }
+  .fold:hover { background: #16171a; color: var(--text); }
+  .row.child { padding-left: 34px; background: #141518; }
+  .tag.agent { color: #b9a3ff; border-color: #3d3360; }
   .group { position: sticky; top: 0; z-index: 1; background: var(--bg); padding: 8px 16px 4px; font-size: 12px; color: var(--faint); border-bottom: 1px solid var(--line); }
   .row { display: grid; grid-template-columns: 20px 1fr; gap: 10px; padding: 9px 16px; border-bottom: 1px solid #1d1e21; cursor: pointer; align-items: start; }
   .row .open { display: grid; grid-template-columns: 1fr auto; gap: 10px; align-items: start; min-width: 0; width: 100%; padding: 0; border: 0; background: none; text-align: left; cursor: pointer; }
@@ -123,12 +133,15 @@
   <div class="seg" id="fEnv" role="group" aria-label="Environment">
     <button data-v="all" aria-pressed="true">Both</button><button data-v="wsl" aria-pressed="false">WSL</button><button data-v="windows" aria-pressed="false">Windows</button>
   </div>
-  <select id="fProject" aria-label="Project folder"><option value="">All folders</option></select>
+  <select id="fGroup" aria-label="Group by"><option value="project">Group by project</option><option value="day">Group by day</option><option value="none">No grouping</option></select>
+  <select id="fAgents" aria-label="Agent tasks"><option value="fold">Fold agent tasks</option><option value="show">Show agent tasks</option><option value="only">Only agent tasks</option><option value="hide">Hide agent tasks</option></select>
+  <select id="fProject" aria-label="Project"><option value="">All projects</option></select>
   <select id="fSort" aria-label="Sort">
     <option value="mtime">Last active</option><option value="start">Started</option><option value="messages">Most messages</option><option value="size">Largest</option><option value="hits">Most matches</option>
   </select>
   <label class="toolsToggle"><input type="checkbox" id="fLive"> Running only</label>
   <label class="toolsToggle"><input type="checkbox" id="fEmpty"> Hide empty</label>
+  <button type="button" id="toggleAll">Collapse all</button>
   <span id="searchInfo" aria-live="polite"></span>
   <span class="bulk" id="bulk"><span id="bulkCount"></span><button class="danger" id="bulkTrash">Move to trash</button><button id="bulkClear">Clear</button></span>
 </div>
@@ -159,7 +172,10 @@
 
 <script>
 const $ = s => document.querySelector(s);
-const state = { sessions: [], sel: null, checked: new Set(), tool: 'all', env: 'all', showTools: false };
+// View preferences survive restarts: grouping, agent folding, which project groups are open.
+const prefs = Object.assign({ group: 'project', agents: 'fold', open: {} }, JSON.parse(localStorage.getItem('sm.prefs') || '{}'));
+const savePrefs = () => localStorage.setItem('sm.prefs', JSON.stringify(prefs));
+const state = { sessions: [], byId: new Map(), groups: [], openFolds: new Set(), sel: null, checked: new Set(), tool: 'all', env: 'all', showTools: false };
 const key = s => `${s.source}:${s.id}`;
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
@@ -187,6 +203,7 @@ async function load(force) {
   if (force) { $('#indexing').textContent = 'Rescanning…'; await call('reindex'); }
   const j = await call('list_sessions');
   state.sessions = j.sessions;
+  state.byId = new Map(j.sessions.map(s => [s.id, s]));
   state.indexing = j.index.running;
   const ix = j.index;
   $('#indexing').textContent = ix.running ? `Indexing ${ix.done}/${ix.total}…` : ix.lastRun ? `Scanned ${ago(ix.lastRun)}` : '';
@@ -204,11 +221,14 @@ function renderStats() {
 }
 
 function renderProjects() {
-  const sel = $('#fProject'), cur = sel.value, counts = {};
-  for (const s of state.sessions) if (s.cwd) counts[s.cwd] = (counts[s.cwd] || 0) + 1;
-  sel.innerHTML = '<option value="">All folders</option>' + Object.entries(counts).sort((a, b) => b[1] - a[1])
-    .map(([p, n]) => `<option value="${esc(p)}">${esc(shortPath(p))} (${n})</option>`).join('');
-  sel.value = counts[cur] ? cur : '';
+  const sel = $('#fProject'), cur = sel.value, groups = new Map();
+  for (const s of state.sessions) {
+    const g = groups.get(s.project.key) || { p: s.project, n: 0 };
+    g.n++; groups.set(s.project.key, g);
+  }
+  sel.innerHTML = '<option value="">All projects</option>' + [...groups.entries()].sort((a, b) => b[1].n - a[1].n)
+    .map(([k, g]) => `<option value="${esc(k)}" title="${esc(g.p.path)}">${esc(g.p.name)} (${g.n})</option>`).join('');
+  sel.value = groups.has(cur) ? cur : '';
 }
 
 // Same rules as parse_terms in src-tauri/src/store.rs: lowercase words, "quoted phrases" kept together, all must match.
@@ -243,10 +263,10 @@ async function runContentSearch() {
 function filtered() {
   const terms = parseTerms($('#q').value), proj = $('#fProject').value, sort = $('#fSort').value;
   const content = state.content?.map;
-  const liveOnly = $('#fLive').checked, hideEmpty = $('#fEmpty').checked;
+  const liveOnly = $('#fLive').checked, hideEmpty = $('#fEmpty').checked, agents = prefs.agents;
   let list = state.sessions.filter(s =>
     (state.tool === 'all' || s.tool === state.tool) && (state.env === 'all' || s.env === state.env) &&
-    (!proj || s.cwd === proj) && (!liveOnly || s.live || s.recent) && (!hideEmpty || s.userMsgs > 0) &&
+    (!proj || s.project.key === proj) && (agents !== 'only' || s.agent) && (agents !== 'hide' || !s.agent) && (!liveOnly || s.live || s.recent) && (!hideEmpty || s.userMsgs > 0) &&
     (!terms.length || metaMatch(s, terms) || content?.has(key(s))));
   const hits = s => (content?.get(key(s))?.hits || 0) + (terms.length && metaMatch(s, terms) ? 1e6 : 0);
   const by = { mtime: s => s.mtime, start: s => Date.parse(s.start) || 0, messages: s => s.messages, size: s => s.size, hits }[sort];
@@ -258,34 +278,98 @@ function metaMatch(s, terms) {
   return terms.every(t => hay.includes(t));
 }
 
-function renderList() {
-  const list = filtered(), el = $('#list'), terms = parseTerms($('#q').value);
-  if (!list.length) { el.innerHTML = `<div class="empty">${state.sessions.length ? 'No sessions match these filters.' : state.indexing ? 'Reading your sessions…' : 'No Claude Code or Codex sessions found on Windows or in running WSL distros.'}</div>`; return; }
-  let html = '', last = null;
-  const grouped = $('#fSort').value === 'mtime';
-  for (const s of list) {
-    if (grouped) { const g = dayLabel(s.mtime); if (g !== last) { html += `<div class="group">${g}</div>`; last = g; } }
-    const k = key(s), hit = state.content?.map.get(k);
-    html += `<div class="row ${state.sel === k ? 'sel' : ''}" data-k="${esc(k)}">
+function relPath(s) {
+  // Inside a project group, show only the part of the folder below the project root.
+  const cwd = s.cwd || '', root = s.project?.path || '';
+  if (!cwd || cwd === root) return '';
+  const sep = root.includes('\\') ? '\\' : '/';
+  return cwd.startsWith(root + sep) ? '…' + sep + cwd.slice(root.length + 1) : shortPath(cwd);
+}
+
+function startedBy(s) {
+  if (!s.agent) return '';
+  const parent = s.parentId && state.byId.get(s.parentId);
+  if (parent) return `sub-agent of “${parent.title}”`;
+  if (s.parentId) return 'a Codex sub-agent';
+  return s.origin === 'codex_exec' ? 'codex exec, run by another tool' : 'a script or another agent';
+}
+
+function rowHtml(s, terms, inProject, child) {
+  const k = key(s), hit = state.content?.map.get(k);
+  const where = inProject ? relPath(s) : shortPath(s.cwd);
+  return `<div class="row ${state.sel === k ? 'sel' : ''} ${child ? 'child' : ''}" data-k="${esc(k)}">
       <input type="checkbox" aria-label="Select ${esc(s.title)}" ${state.checked.has(k) ? 'checked' : ''}>
       <button type="button" class="open" ${state.sel === k ? 'aria-current="true"' : ''}><span>
         <span class="title" title="${esc(s.title)}">${hl(esc(s.title), terms)}</span>
         <span class="meta">
           <span class="tag ${s.tool}">${s.tool === 'claude' ? 'Claude' : 'Codex'}</span>
           <span class="tag" title="${esc(s.distro || '')}">${s.env === 'wsl' ? 'WSL' : 'Windows'}</span>
+          ${s.agent ? `<span class="tag agent" title="Started by ${esc(startedBy(s))}">agent</span>` : ''}
           ${s.live ? `<span class="tag live" title="pid ${s.live.pid}">${esc(s.live.status || 'running')}</span>` : s.recent ? '<span class="tag recent">active</span>' : ''}
           ${s.archived ? '<span class="tag">archived</span>' : ''}${s.remote ? '<span class="tag">desktop · ssh</span>' : ''}
-          <span class="path" title="${esc(s.cwd)}">${esc(shortPath(s.cwd))}</span>
+          ${where ? `<span class="path" title="${esc(s.cwd)}">${esc(where)}</span>` : ''}
           ${s.branch ? `<span class="mono">⎇ ${esc(s.branch)}</span>` : ''}
         </span>
         ${hit ? `<span class="snip"><span class="who">${hit.snippets[0].role === 'user' ? 'You:' : 'Assistant:'}</span>${hl(esc(hit.snippets[0].text), terms)}</span>` : ''}
       </span>
       <span class="when">${ago(s.mtime)}<br><span style="color:var(--faint)">${s.messages} msg · ${size(s.size)}</span>${hit ? `<br><span class="hits">${hit.hits} match${hit.hits === 1 ? '' : 'es'}</span>` : ''}</span></button>
     </div>`;
+}
+
+/** Groups in order of first appearance, so the current sort decides which group comes first. */
+function groupsOf(list, mode) {
+  if (mode === 'none') return [{ key: '', items: list }];
+  const map = new Map();
+  for (const s of list) {
+    const k = mode === 'project' ? s.project.key : dayLabel(s.mtime);
+    if (!map.has(k)) map.set(k, { key: k, label: mode === 'project' ? s.project.name : k, path: mode === 'project' ? s.project.path : '', items: [] });
+    map.get(k).items.push(s);
+  }
+  return [...map.values()];
+}
+
+/** Project groups active in the last 3 days start open; your own choice is remembered. */
+function groupOpen(g) {
+  return prefs.open[g.key] ?? (Date.now() - Math.max(...g.items.map(s => s.mtime)) < 3 * 864e5);
+}
+
+function renderList() {
+  const list = filtered(), el = $('#list'), terms = parseTerms($('#q').value);
+  const mode = prefs.group, focusing = terms.length > 0 || !!$('#fProject').value;
+  const fold = prefs.agents === 'fold' && !terms.length; // while searching, show every match
+  $('#toggleAll').hidden = mode !== 'project';
+  if (!list.length) { el.innerHTML = `<div class="empty">${state.sessions.length ? 'No sessions match these filters.' : state.indexing ? 'Reading your sessions…' : 'No Claude Code or Codex sessions found on Windows or in running WSL distros.'}</div>`; return; }
+  const groups = groupsOf(list, mode);
+  state.groups = groups;
+  let html = '';
+  for (const g of groups) {
+    let open = true;
+    if (mode === 'project') {
+      open = focusing || groupOpen(g);
+      const nAgent = g.items.filter(s => s.agent).length, nMine = g.items.length - nAgent;
+      const latest = Math.max(...g.items.map(s => s.mtime));
+      html += `<button type="button" class="ghead" data-g="${esc(g.key)}" aria-expanded="${open}">
+        <span class="chev" aria-hidden="true">${open ? '▾' : '▸'}</span><span class="gname">${esc(g.label)}</span>
+        <span class="gpath" title="${esc(g.path)}">${esc(shortPath(g.path))}</span>
+        <span class="gcount">${nMine ? `${nMine} session${nMine === 1 ? '' : 's'}` : ''}${nMine && nAgent ? ' · ' : ''}${nAgent ? `${nAgent} agent` : ''}</span>
+        <span class="gwhen">${ago(latest)}</span></button>`;
+    } else if (mode === 'day') {
+      html += `<div class="group">${esc(g.label)}</div>`;
+    }
+    if (!open) continue;
+    const mine = fold ? g.items.filter(s => !s.agent) : g.items;
+    const agents = fold ? g.items.filter(s => s.agent) : [];
+    for (const s of mine) html += rowHtml(s, terms, mode === 'project', false);
+    if (agents.length) {
+      const fk = mode + ':' + g.key, fo = state.openFolds.has(fk);
+      html += `<button type="button" class="fold" data-fold="${esc(fk)}" aria-expanded="${fo}">${fo ? '▾' : '▸'} ${agents.length} agent task${agents.length === 1 ? '' : 's'} <span style="color:var(--faint)">· latest ${ago(agents[0].mtime)}</span></button>`;
+      if (fo) for (const s of agents) html += rowHtml(s, terms, mode === 'project', true);
+    }
   }
   const focusedKey = document.activeElement?.closest?.('.row')?.dataset.k;
   el.innerHTML = html;
   if (focusedKey) el.querySelector(`.row[data-k="${CSS.escape(focusedKey)}"] .open`)?.focus();
+  $('#toggleAll').textContent = groups.some(g => groupOpen(g)) ? 'Collapse all' : 'Expand all';
   updateBulk();
 }
 
@@ -315,7 +399,9 @@ async function openSession(k) {
       <button class="back" id="back" style="display:none">← Back</button>
       <h2><span class="tag ${s.tool}">${s.tool === 'claude' ? 'Claude' : 'Codex'}</span><span title="${esc(s.title)}">${esc(s.title)}</span></h2>
       <dl class="kv">
+        <dt>Project</dt><dd>${esc(s.project.name)}${s.project.path && s.project.path !== s.cwd ? ` · ${esc(s.project.path)}` : ''}</dd>
         <dt>Folder</dt><dd>${esc(s.cwd || '-')}</dd>
+        ${s.agent ? `<dt>Started by</dt><dd>${esc(startedBy(s))}</dd>` : ''}
         <dt>Session</dt><dd>${esc(s.id)}</dd>
         <dt>Where</dt><dd>${s.env === 'wsl' ? 'WSL · ' + esc(s.distro || '') : 'Windows'}${s.branch ? ' · branch ' + esc(s.branch) : ''}${s.version ? ' · v' + esc(s.version) : ''}${s.live ? ` · running, pid ${s.live.pid}` : ''}</dd>
         <dt>Active</dt><dd>${s.start ? new Date(s.start).toLocaleString() : '-'} → ${new Date(s.mtime).toLocaleString()}</dd>
@@ -403,6 +489,14 @@ function gotoMatch(i) {
 
 // ---------- events ----------
 $('#list').addEventListener('click', e => {
+  const gh = e.target.closest('.ghead');
+  if (gh) {
+    const g = state.groups.find(x => x.key === gh.dataset.g);
+    prefs.open[gh.dataset.g] = !groupOpen(g); savePrefs(); renderList();
+    return;
+  }
+  const fb = e.target.closest('.fold');
+  if (fb) { state.openFolds.has(fb.dataset.fold) ? state.openFolds.delete(fb.dataset.fold) : state.openFolds.add(fb.dataset.fold); renderList(); return; }
   const row = e.target.closest('.row'); if (!row) return;
   if (e.target.matches('input[type=checkbox]')) {
     e.target.checked ? state.checked.add(row.dataset.k) : state.checked.delete(row.dataset.k); updateBulk(); return;
@@ -416,6 +510,14 @@ for (const id of ['fTool', 'fEnv']) $('#' + id).addEventListener('click', e => {
 });
 let qT; $('#q').addEventListener('input', () => { clearTimeout(qT); renderList(); qT = setTimeout(runContentSearch, 250); });
 for (const id of ['fProject', 'fSort', 'fLive', 'fEmpty']) $('#' + id).addEventListener('change', renderList);
+$('#fGroup').value = prefs.group; $('#fAgents').value = prefs.agents;
+$('#fGroup').addEventListener('change', e => { prefs.group = e.target.value; savePrefs(); renderList(); });
+$('#fAgents').addEventListener('change', e => { prefs.agents = e.target.value; savePrefs(); renderList(); });
+$('#toggleAll').onclick = () => {
+  const open = !(state.groups || []).some(g => groupOpen(g));
+  for (const g of state.groups || []) prefs.open[g.key] = open;
+  savePrefs(); renderList();
+};
 $('#reindex').onclick = () => load(true).catch(e => toast(e.message));
 $('#bulkClear').onclick = () => { state.checked.clear(); renderList(); };
 $('#bulkTrash').onclick = async () => {
